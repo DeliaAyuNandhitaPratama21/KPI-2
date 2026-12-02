@@ -239,7 +239,7 @@ export default function ArchivedClientsClient({
             <table className="w-full min-w-[800px]">
               <thead>
                 <tr className="border-b border-[#EEEEEE] bg-[#fafaf9] text-left text-xs font-semibold uppercase tracking-wide text-[#777777]">
-                  <th className="px-6 py-4">Nama Perusahaan</th>
+                  <th className="px-6 py-4">Klien</th>
                   <th className="px-6 py-4">Nama Kontak</th>
                   <th className="px-6 py-4">Nomor WhatsApp</th>
                   <th className="px-6 py-4">Alamat Email</th>
@@ -383,7 +383,7 @@ export default function ArchivedClientsClient({
                   type="submit"
                   className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[#B7FE1A] px-4 text-sm font-[600] [font-family:inherit] text-[#1f1e30] transition-colors hover:bg-[#a8ed12]"
                 >
-                  Ya, Aktifkan
+                  Aktifkan
                 </button>
               </form>
             </div>

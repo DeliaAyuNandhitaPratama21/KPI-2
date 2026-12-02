@@ -75,7 +75,6 @@ function translateAction(action: string | null): string {
     return translations[normalized];
   }
 
-  // Menangani action yang tidak tercantum secara spesifik.
   const parts: Record<string, string> = {
     CREATE: "Tambah",
     ADD: "Tambah",
@@ -108,7 +107,6 @@ function translateAction(action: string | null): string {
     .map((word) => parts[word] || word.toLowerCase())
     .join(" ");
 
-  // Pastikan label pill selalu diawali huruf kapital.
   return fallbackLabel.charAt(0).toUpperCase() + fallbackLabel.slice(1);
 }
 
@@ -169,7 +167,7 @@ function formatDate(date: string): string {
   return new Date(date).toLocaleString("id-ID", {
     timeZone: "Asia/Jakarta",
     day: "2-digit",
-    month: "long",
+    month: "short",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
@@ -185,27 +183,106 @@ function getProject(projects: ActivityLog["projects"]) {
 }
 
 export default async function ActivityLogsPage() {
-  await requireRole(["Admin", "Project Manager"]);
+  const profile = await requireRole(["Admin", "Project Manager"]);
 
   const supabase = await createClient();
 
-  const { data: logs, error } = await supabase
-    .from("activity_logs")
-    .select(`
-      id,
-      action,
-      description,
-      metadata,
-      created_at,
-      users (
-        name,
-        email
-      ),
-      projects (
-        project_name
-      )
-    `)
-    .order("created_at", { ascending: false });
+  const activitySelect = `
+    id,
+    action,
+    description,
+    metadata,
+    created_at,
+    users (
+      name,
+      email
+    ),
+    projects (
+      project_name
+    )
+  `;
+
+  let logs: ActivityLog[] = [];
+  let error: any = null;
+
+  // =====================================
+  // ADMIN: MELIHAT SELURUH AKTIVITAS
+  // =====================================
+  if (profile.role === "Admin") {
+    const result = await supabase
+      .from("activity_logs")
+      .select(activitySelect)
+      .order("created_at", { ascending: false });
+
+    logs = (result.data ?? []) as ActivityLog[];
+    error = result.error;
+  }
+
+  // =====================================
+  // PROJECT MANAGER:
+  // 1. LOG MILIK PM SENDIRI
+  // 2. LOG DARI PROYEK YANG MENJADI PIC
+  // =====================================
+  if (profile.role === "Project Manager") {
+    // Ambil seluruh log milik PM sendiri,
+    // termasuk log yang project_id-nya NULL.
+    const ownLogsResult = await supabase
+      .from("activity_logs")
+      .select(activitySelect)
+      .eq("user_id", profile.id)
+      .order("created_at", { ascending: false });
+
+    if (ownLogsResult.error) {
+      error = ownLogsResult.error;
+    }
+
+    // Ambil proyek yang menjadi PIC PM.
+    const { data: projects, error: projectError } = await supabase
+      .from("projects")
+      .select("id")
+      .eq("pic_id", profile.id);
+
+    if (projectError) {
+      error = projectError;
+    }
+
+    const projectIds = projects?.map((project) => project.id) ?? [];
+
+    let projectLogs: ActivityLog[] = [];
+
+    if (projectIds.length > 0) {
+      const projectLogsResult = await supabase
+        .from("activity_logs")
+        .select(activitySelect)
+        .in("project_id", projectIds)
+        .order("created_at", { ascending: false });
+
+      if (projectLogsResult.error) {
+        error = projectLogsResult.error;
+      }
+
+      projectLogs = (projectLogsResult.data ?? []) as ActivityLog[];
+    }
+
+    const ownLogs = (ownLogsResult.data ?? []) as ActivityLog[];
+
+    // Gabungkan log PM sendiri dan log proyek PIC.
+    // ID yang sama tidak akan ditampilkan dua kali.
+    const combinedLogs = [
+      ...ownLogs,
+      ...projectLogs,
+    ];
+
+    const uniqueLogs = Array.from(
+      new Map(combinedLogs.map((log) => [log.id, log])).values(),
+    );
+
+    logs = uniqueLogs.sort(
+      (a, b) =>
+        new Date(b.created_at).getTime() -
+        new Date(a.created_at).getTime(),
+    );
+  }
 
   if (error) {
     return (

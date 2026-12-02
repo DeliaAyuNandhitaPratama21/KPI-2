@@ -32,10 +32,8 @@ const fieldClass = "flex flex-col gap-2";
 const MILESTONE_PHASES = [
   "Brief",
   "Pengumpulan Materi",
-  "Design",
-  "Approval",
   "Development",
-  "Content",
+  "Approval",
   "Revisi",
   "Testing",
   "Launch",
@@ -230,7 +228,7 @@ export default function NewMilestonePage() {
     }
 
     if (!name.trim()) {
-      setError("Milestone proyek wajib diisi.");
+      setError("Milestone wajib diisi.");
       return;
     }
 
@@ -390,7 +388,7 @@ export default function NewMilestonePage() {
             required
           >
             <option value="" disabled hidden>
-              Pilih milestone proyek
+              Pilih milestone
             </option>
 
             {MILESTONE_PHASES.map((phase) => (
@@ -412,7 +410,7 @@ export default function NewMilestonePage() {
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             rows={4}
-            placeholder="Tambahkan deskripsi tahapan proyek"
+            placeholder="Tambahkan deskripsi milestone"
             className={`${TEXT.textarea} min-h-[120px]`}
             disabled={saving}
           />

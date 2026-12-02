@@ -47,10 +47,8 @@ const fieldClass = "flex flex-col gap-2";
 const MILESTONE_PHASES = [
   "Brief",
   "Pengumpulan Materi",
-  "Design",
-  "Approval",
   "Development",
-  "Content",
+  "Approval",
   "Revisi",
   "Testing",
   "Launch",
@@ -143,6 +141,22 @@ export default function EditMilestonePage() {
   const [dueDate, setDueDate] = useState("");
   const [status, setStatus] = useState("Pending");
   const [clientVisible, setClientVisible] = useState(false);
+  const [initialValues, setInitialValues] = useState({
+    projectId: "",
+    name: "",
+    description: "",
+    dueDate: "",
+    status: "Pending",
+    clientVisible: false,
+  });
+
+  const hasChanges =
+    projectId !== initialValues.projectId ||
+    name !== initialValues.name ||
+    description !== initialValues.description ||
+    dueDate !== initialValues.dueDate ||
+    status !== initialValues.status ||
+    clientVisible !== initialValues.clientVisible;
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -259,6 +273,14 @@ export default function EditMilestonePage() {
         setDueDate(milestone.due_date || "");
         setStatus(milestone.status || "Pending");
         setClientVisible(milestone.client_visible ?? false);
+        setInitialValues({
+          projectId: milestone.project_id,
+          name: milestone.name || "",
+          description: milestone.description || "",
+          dueDate: milestone.due_date || "",
+          status: milestone.status || "Pending",
+          clientVisible: milestone.client_visible ?? false,
+        });
 
         setProjects(allowedProjects);
       } catch (err) {
@@ -594,7 +616,7 @@ export default function EditMilestonePage() {
             disabled={saving || deleting}
           >
             <option value="" disabled hidden>
-              Pilih milestone proyek
+              Pilih milestone
             </option>
 
             {name && !MILESTONE_PHASES.includes(name) && (
@@ -619,7 +641,7 @@ export default function EditMilestonePage() {
             id="description"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Jelaskan tahapan pengerjaan proyek..."
+            placeholder="Tambahkan deskripsi milestone"
             rows={4}
             disabled={saving || deleting}
             className={`${TEXT.textarea} min-h-[120px]`}
@@ -707,7 +729,7 @@ export default function EditMilestonePage() {
 
             <button
               type="submit"
-              disabled={saving || deleting || projects.length === 0}
+              disabled={saving || deleting || projects.length === 0 || !hasChanges}
               className={TEXT.primaryButton}
             >
               {saving ? "Menyimpan..." : "Simpan"}

@@ -4,7 +4,6 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { createClient } from "../../../../../lib/supabase/client";
-import { createActivityLog } from "../../../../../lib/activity-log";
 
 type User = {
   id: string;
@@ -13,7 +12,7 @@ type User = {
   role: string | null;
 };
 
-const ROLES = ["Admin", "Project Manager", "Staff"];
+const ROLES = ["Project Manager", "Staff"];
 
 const TEXT = {
   label: "block text-sm font-medium text-[#1f1e30]",
@@ -21,7 +20,6 @@ const TEXT = {
     "h-[54px] w-full rounded-xl border border-[#EEEEEE] bg-white px-4 text-sm text-[#1f1e30] outline-none transition-colors focus:!border-[#1f1e30] focus:outline-none focus:ring-0 disabled:cursor-not-allowed disabled:opacity-50",
   primaryButton:
     "inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-4 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]",
-
   secondaryButton:
     "inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#1f1e30] px-4 text-sm font-normal text-white transition-colors hover:bg-[#333247] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]",
 };
@@ -53,6 +51,9 @@ export default function EditUserPage() {
 
   const [user, setUser] = useState<User | null>(null);
   const [currentUserId, setCurrentUserId] = useState("");
+
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
   const [role, setRole] = useState("");
 
   const [loading, setLoading] = useState(true);
@@ -105,7 +106,7 @@ export default function EditUserPage() {
       }
 
       if (currentUser.role !== "Admin") {
-        setError("Akses ditolak. Hanya Admin yang dapat mengubah role.");
+        setError("Akses ditolak. Hanya Admin yang dapat mengedit pengguna.");
         setLoading(false);
         return;
       }
@@ -125,14 +126,16 @@ export default function EditUserPage() {
         return;
       }
 
-      // Admin tidak boleh mengubah role dirinya sendiri
+      // Admin tidak boleh mengedit akunnya sendiri
       if (targetUser.id === loggedInUserId) {
-        setError("Admin tidak dapat mengubah role dirinya sendiri.");
+        setError("Admin tidak dapat mengedit akunnya sendiri.");
         setLoading(false);
         return;
       }
 
       setUser(targetUser);
+      setName(targetUser.name || "");
+      setEmail(targetUser.email || "");
       setRole(targetUser.role || "Staff");
       setLoading(false);
     }
@@ -144,7 +147,7 @@ export default function EditUserPage() {
     };
   }, [userId, router, supabase]);
 
-  // Menyimpan perubahan role
+  // Menyimpan perubahan data pengguna
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
@@ -153,7 +156,12 @@ export default function EditUserPage() {
     setError("");
 
     if (user.id === currentUserId) {
-      setError("Admin tidak dapat mengubah role dirinya sendiri.");
+      setError("Admin tidak dapat mengedit akunnya sendiri.");
+      return;
+    }
+
+    if (!name.trim() || !email.trim()) {
+      setError("Nama dan email wajib diisi.");
       return;
     }
 
@@ -162,62 +170,45 @@ export default function EditUserPage() {
       return;
     }
 
-    const oldRole = user.role || "Unknown";
+    const hasChanges =
+      name.trim() !== (user.name || "") ||
+      email.trim() !== (user.email || "") ||
+      role !== (user.role || "Staff");
 
-    if (oldRole === role) {
-      router.push("/dashboard/users");
-      router.refresh();
+    if (!hasChanges) {
+      router.push("/dashboard/users?updated=1");
       return;
     }
 
     setSaving(true);
 
     try {
-      // Update role pengguna
-      const { data: updatedUser, error: updateError } = await supabase
-        .from("users")
-        .update({
+      const response = await fetch("/api/admin/users", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          id: user.id,
+          name: name.trim(),
+          email: email.trim(),
           role,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", user.id)
-        .select("id, name, email, role")
-        .single();
+        }),
+      });
 
-      if (updateError || !updatedUser) {
-        setError(updateError?.message || "Gagal memperbarui role pengguna.");
+      const result = await response.json();
+
+      if (!response.ok) {
+        setError(result.error || "Gagal memperbarui data pengguna.");
         return;
       }
 
-      // Mencatat aktivitas perubahan role
-      // Kegagalan activity log tidak membatalkan perubahan role yang sudah berhasil.
-      try {
-        const { error: logError } = await createActivityLog({
-          action: "UPDATE_USER_ROLE",
-          description:
-            `Mengubah role user "${updatedUser.name || updatedUser.email}" ` +
-            `dari "${oldRole}" menjadi "${updatedUser.role}"`,
-          metadata: {
-            user_id: updatedUser.id,
-            user_name: updatedUser.name,
-            user_email: updatedUser.email,
-            old_role: oldRole,
-            new_role: updatedUser.role,
-          },
-        });
+      setUser(result.user);
 
-        if (logError) {
-          console.error("Activity log error:", logError);
-        }
-      } catch (logErr) {
-        console.error("Activity log exception:", logErr);
-      }
-
-      router.push("/dashboard/users");
-      router.refresh();
+      router.push("/dashboard/users?updated=1");
     } catch (err) {
-      console.error("Update user role error:", err);
-      setError("Terjadi kesalahan saat memperbarui role pengguna.");
+      console.error("Update user error:", err);
+      setError("Terjadi kesalahan saat memperbarui data pengguna.");
     } finally {
       setSaving(false);
     }
@@ -308,17 +299,17 @@ export default function EditUserPage() {
         <div className="flex items-center gap-4 rounded-xl border border-[#EEEEEE] bg-[#fafaf9] p-5">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#1f1e30]">
             <span className="text-lg font-semibold text-[#B7FE1A]">
-              {(user.name || user.email || "U").charAt(0).toUpperCase()}
+              {(name || email || "U").charAt(0).toUpperCase()}
             </span>
           </div>
 
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold text-[#1f1e30]">
-              {user.name || "Unnamed User"}
+              {name || "Unnamed User"}
             </p>
 
             <p className="mt-1 truncate text-sm text-[#777777]">
-              {user.email || "-"}
+              {email || "-"}
             </p>
 
             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -330,6 +321,42 @@ export default function EditUserPage() {
               </span>
             </div>
           </div>
+        </div>
+
+        {/* Nama */}
+        <div className={fieldClass}>
+          <label htmlFor="name" className={TEXT.label}>
+            Nama Pengguna <span className="text-red-500">*</span>
+          </label>
+
+          <input
+            id="name"
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className={TEXT.input}
+            placeholder="Masukkan nama pengguna"
+            required
+            disabled={saving}
+          />
+        </div>
+
+        {/* Email */}
+        <div className={fieldClass}>
+          <label htmlFor="email" className={TEXT.label}>
+            Email <span className="text-red-500">*</span>
+          </label>
+
+          <input
+            id="email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className={TEXT.input}
+            placeholder="Masukkan email"
+            required
+            disabled={saving}
+          />
         </div>
 
         {/* Pilihan Role */}
@@ -384,9 +411,8 @@ export default function EditUserPage() {
           <div>
             <p className="text-sm font-medium text-[#1f1e30]">Perhatian</p>
             <p className="mt-1 text-sm leading-6 text-[#777777]">
-              Perubahan role akan memengaruhi hak akses pengguna. Hanya Admin
-              yang dapat mengubah role dan Admin tidak dapat mengubah role
-              akunnya sendiri.
+              Perubahan nama dan email akan langsung diterapkan. Perubahan hak
+              akses akan memengaruhi izin pengguna dalam mengakses sistem.
             </p>
           </div>
         </div>
@@ -397,23 +423,22 @@ export default function EditUserPage() {
             type="button"
             onClick={() => router.push("/dashboard/users")}
             className={TEXT.secondaryButton}
+            disabled={saving}
           >
             Batal
           </button>
 
           <button
             type="submit"
-            disabled={saving || role === (user.role || "Unknown")}
+            disabled={
+              saving ||
+              (name.trim() === (user.name || "") &&
+                email.trim() === (user.email || "") &&
+                role === (user.role || "Staff"))
+            }
             className={TEXT.primaryButton}
           >
-            {saving ? (
-              <>
-                <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#1f1e30]/30 border-t-[#1f1e30]" />
-                Menyimpan...
-              </>
-            ) : (
-              "Simpan"
-            )}
+            {saving ? "Menyimpan..." : "Simpan"}
           </button>
         </div>
       </form>

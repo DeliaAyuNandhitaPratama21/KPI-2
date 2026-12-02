@@ -18,6 +18,8 @@ type PublicProjectPageProps = {
   }>;
 };
 
+const cardClass = "rounded-xl border border-[#EEEEEE] bg-white p-4 sm:p-5";
+
 function formatDate(date: string | null) {
   if (!date) return "-";
 
@@ -42,24 +44,32 @@ function isBriefStatus(status: string | null) {
 }
 
 function getStatusClass(status: string | null) {
-  const normalized = status?.trim().toLowerCase() ?? "";
+  if (!status) return "bg-[#F7F7F5]";
 
-  const statusStyles: Record<string, string> = {
-    "menunggu antrian": "bg-[#e2e8e0] text-[#1f1e30]",
-    "belum dimulai": "bg-[#e2e8e0] text-[#1f1e30]",
-    pending: "bg-[#e2e8e0] text-[#1f1e30]",
-    "not started": "bg-[#e2e8e0] text-[#1f1e30]",
-    berjalan: "bg-[#f1ffcc] text-[#1f1e30]",
-    "in progress": "bg-[#f1ffcc] text-[#1f1e30]",
-    ditunda: "bg-[#feefd2] text-[#1f1e30]",
-    "on hold": "bg-[#feefd2] text-[#1f1e30]",
-    selesai: "bg-[#DCE8F2] text-[#1f1e30]",
-    completed: "bg-[#DCE8F2] text-[#1f1e30]",
-    complete: "bg-[#DCE8F2] text-[#1f1e30]",
-    done: "bg-[#DCE8F2] text-[#1f1e30]",
-  };
+  const normalized = status.trim().toLowerCase();
 
-  return statusStyles[normalized] ?? "bg-[#F5F5F4] text-[#1f1e30]";
+  if (
+    normalized === "selesai" ||
+    normalized === "completed" ||
+    normalized === "complete" ||
+    normalized === "done"
+  ) {
+    return "bg-[#DCE8F2]";
+  }
+
+  if (normalized === "ditunda" || normalized === "on hold") {
+    return "bg-[#FEF0D9]";
+  }
+
+  if (
+    normalized === "berjalan" ||
+    normalized === "in progress" ||
+    normalized === "progress"
+  ) {
+    return "bg-[#F1FFCC]";
+  }
+
+  return "bg-[#F7F7F5]";
 }
 
 function getStatusLabel(status: string | null) {
@@ -83,16 +93,65 @@ function getStatusLabel(status: string | null) {
 }
 
 function StatusBadge({ status }: { status: string | null }) {
+  // Status Brief ditampilkan sebagai teks biasa, bukan pill.
   if (isBriefStatus(status)) {
     return <span className="text-xs font-medium text-[#1f1e30]">{status}</span>;
   }
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-full px-4 py-1 text-xs font-medium ${getStatusClass(
+      className={`inline-flex items-center rounded-full px-3 py-1.5 text-xs font-medium text-[#1f1e30] ${getStatusClass(
         status,
       )}`}
     >
+      <span className="mr-2 h-1.5 w-1.5 rounded-full bg-[#1f1e30]" />
+      {getStatusLabel(status)}
+    </span>
+  );
+}
+
+function getMilestoneStatusClass(status: string | null) {
+  if (!status) return "bg-[#F7F7F5]";
+
+  const normalized = status.trim().toLowerCase();
+
+  if (
+    normalized === "selesai" ||
+    normalized === "completed" ||
+    normalized === "complete" ||
+    normalized === "done"
+  ) {
+    return "bg-[#DCE8F2]";
+  }
+
+  if (normalized === "ditunda" || normalized === "on hold") {
+    return "bg-[#FEF0D9]";
+  }
+
+  if (
+    normalized === "berjalan" ||
+    normalized === "in progress" ||
+    normalized === "progress"
+  ) {
+    return "bg-[#F1FFCC]";
+  }
+
+  return "bg-[#F7F7F5]";
+}
+
+function MilestoneStatusBadge({ status }: { status: string | null }) {
+  // Status Brief ditampilkan sebagai teks biasa, bukan pill.
+  if (isBriefStatus(status)) {
+    return <span className="text-xs font-medium text-[#1f1e30]">{status}</span>;
+  }
+
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-3 py-1.5 text-xs font-medium text-[#1f1e30] ${getMilestoneStatusClass(
+        status,
+      )}`}
+    >
+      <span className="mr-2 h-1.5 w-1.5 rounded-full bg-[#1f1e30]" />
       {getStatusLabel(status)}
     </span>
   );
@@ -121,8 +180,12 @@ export default async function PublicProjectPage({
       project_name,
       project_type,
       description,
+      pic,
       start_date,
       deadline,
+      progress,
+      public_visibility,
+      public_token,
       clients (
         company_name,
         contact_person
@@ -138,26 +201,6 @@ export default async function PublicProjectPage({
 
   if (projectError || !project) {
     notFound();
-  }
-
-  // Token publik sudah tervalidasi. Ambil status seluruh tugas hanya untuk
-  // menghitung progress keseluruhan; detail tugas internal tidak ditampilkan.
-  const adminSupabase = createAdminClient();
-
-  const { data: allTasks, error: allTasksError } = await adminSupabase
-    .from("tasks")
-    .select("status")
-    .eq("project_id", project.id);
-
-  if (allTasksError) {
-    console.error("Gagal menghitung progress proyek:", {
-      message: allTasksError.message,
-      code: allTasksError.code,
-      details: allTasksError.details,
-      hint: allTasksError.hint,
-    });
-
-    throw new Error("Gagal menghitung progress proyek.");
   }
 
   // MENGAMBIL MILESTONE YANG DAPAT DILIHAT KLIEN
@@ -191,8 +234,10 @@ export default async function PublicProjectPage({
       title,
       description,
       status,
+      priority,
       deadline,
-      client_visible
+      client_visible,
+      milestones ( name )
     `,
     )
     .eq("project_id", project.id)
@@ -202,6 +247,116 @@ export default async function PublicProjectPage({
   if (tasksError) {
     console.error("Gagal memuat tugas proyek:", tasksError);
     throw new Error("Gagal memuat daftar tugas proyek.");
+  }
+
+  // MENGAMBIL LAPORAN TUGAS YANG DISETUJUI DAN DAPAT DILIHAT KLIEN
+  type PublicTaskReport = {
+    id: string;
+    task_id: number;
+    content: string;
+    created_at: string;
+    image_path: string | null;
+    signedImageUrl: string | null;
+  };
+
+  const reportsByTask: Record<number, PublicTaskReport[]> = {};
+  const publicTaskIds = (tasks || []).map((task) => task.id);
+
+  if (publicTaskIds.length > 0) {
+    const adminSupabase = createAdminClient();
+
+    const { data: reports, error: reportsError } = await adminSupabase
+      .from("task_reports")
+      .select(
+        `
+        id,
+        task_id,
+        content,
+        created_at,
+        image_path,
+        client_visible
+      `,
+      )
+      .in("task_id", publicTaskIds)
+      .eq("client_visible", true)
+      .order("created_at", { ascending: false });
+
+    if (reportsError) {
+      console.error("Gagal memuat laporan tugas:", reportsError);
+      throw new Error("Gagal memuat laporan tugas.");
+    }
+
+    const reportIds = (reports || []).map((report) => report.id);
+
+    if (reportIds.length > 0) {
+      const { data: reviews, error: reviewsError } = await adminSupabase
+        .from("task_report_reviews")
+        .select(
+          `
+          report_id,
+          review_status,
+          updated_at
+        `,
+        )
+        .in("report_id", reportIds)
+        .order("updated_at", { ascending: false });
+
+      if (reviewsError) {
+        console.error("Gagal memuat review laporan:", reviewsError);
+        throw new Error("Gagal memuat status review laporan.");
+      }
+
+      // Mengambil review terbaru untuk setiap laporan.
+      const latestReviews: Record<string, string> = {};
+
+      for (const review of reviews || []) {
+        if (!(review.report_id in latestReviews)) {
+          latestReviews[review.report_id] = review.review_status;
+        }
+      }
+
+      // Hanya laporan yang review terbarunya Disetujui
+      // dan client_visible = true yang diproses.
+      const approvedReports = (reports || []).filter(
+        (report) =>
+          latestReviews[report.id]?.trim().toLowerCase() === "disetujui",
+      );
+
+      const reportsWithImage = await Promise.all(
+        approvedReports.map(async (report) => {
+          let signedImageUrl: string | null = null;
+
+          if (report.image_path) {
+            const { data, error } = await adminSupabase.storage
+              .from("task-report-images")
+              .createSignedUrl(report.image_path, 300);
+
+            if (error) {
+              console.error("Gagal membuat URL gambar laporan:", error.message);
+            }
+
+            signedImageUrl = data?.signedUrl ?? null;
+          }
+
+          return {
+            id: report.id,
+            task_id: report.task_id,
+            content: report.content,
+            created_at: report.created_at,
+            image_path: report.image_path,
+            signedImageUrl,
+          };
+        }),
+      );
+
+      for (const report of reportsWithImage) {
+        if (!reportsByTask[report.task_id]) {
+          reportsByTask[report.task_id] = [];
+        }
+
+        reportsByTask[report.task_id].push(report);
+      }
+    }
   }
 
   // MENGAMBIL PEMBARUAN PROYEK YANG DAPAT DILIHAT KLIEN
@@ -235,8 +390,11 @@ export default async function PublicProjectPage({
   );
 
   if (publicFilesError) {
-    console.error("Gagal memvalidasi file publik:", publicFilesError);
-    throw new Error("Gagal memuat berkas proyek.");
+    console.error(
+      "Gagal memvalidasi file publik:",
+      JSON.stringify(publicFilesError, null, 2),
+    );
+    throw new Error(`Gagal memuat berkas proyek: ${publicFilesError.message}`);
   }
 
   const publicFileIds = (publicFiles || []).map(
@@ -256,7 +414,9 @@ export default async function PublicProjectPage({
   }[] = [];
 
   if (publicFileIds.length > 0) {
-    // Admin client hanya digunakan di server setelah token proyek tervalidasi.
+    // Admin client hanya digunakan di server setelah RPC memvalidasi token.
+    const adminSupabase = createAdminClient();
+
     const { data: files, error: filesError } = await adminSupabase
       .from("files")
       .select(
@@ -314,18 +474,12 @@ export default async function PublicProjectPage({
     ? project.project_statuses[0]
     : project.project_statuses;
 
-  // MENGHITUNG PROGRESS KESELURUHAN BERDASARKAN SEMUA TUGAS PROYEK.
-  // Detail tugas internal tetap tidak ditampilkan kepada klien.
-  const totalTasks = allTasks?.length ?? 0;
-
-  const completedTasks = (allTasks ?? []).filter((task) =>
-    ["selesai", "completed", "complete", "done"].includes(
-      task.status?.trim().toLowerCase() ?? "",
-    ),
-  ).length;
-
-  const progress =
-    totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+  // PROGRESS MENGGUNAKAN NILAI YANG TERSIMPAN PADA DATA PROYEK.
+  // Halaman publik tidak mengambil task internal yang dibatasi oleh RLS.
+  const storedProgress = Number(project.progress ?? 0);
+  const progress = Number.isFinite(storedProgress)
+    ? Math.min(100, Math.max(0, Math.round(storedProgress)))
+    : 0;
 
   // MEMERIKSA KETERLAMBATAN
   const isOverdue =
@@ -340,7 +494,7 @@ export default async function PublicProjectPage({
       <header className="border-b border-[#EEEEEE] bg-white">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8 lg:px-10">
           <Image
-            src="/images/enika%20logo%20hitam.png"
+            src="/images/enika%20logo.png"
             alt="Enika"
             width={120}
             height={40}
@@ -359,15 +513,7 @@ export default async function PublicProjectPage({
           <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
             <div className="min-w-0 flex-1">
               <div className="mb-4 flex flex-wrap items-center gap-2">
-                <span
-                  className={`inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-full px-4 py-1 text-xs font-medium ${
-                    ["berjalan", "in progress"].includes(
-                      projectStatus?.name?.trim().toLowerCase() ?? "",
-                    )
-                      ? "bg-[#B7FE1A] text-[#1f1e30]"
-                      : getStatusClass(projectStatus?.name ?? null)
-                  }`}
-                >
+                <span className="rounded-full bg-[#B7FE1A] px-3 py-1 text-xs font-semibold text-[#1f1e30]">
                   {projectStatus?.name || "Proyek"}
                 </span>
                 {isOverdue && (
@@ -478,15 +624,10 @@ export default async function PublicProjectPage({
               <p className="text-xs font-medium uppercase tracking-wide text-[#888888]">
                 Status Proyek
               </p>
-              <div className="mt-2">
-                <span
-                  className={`inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-full px-4 py-1 text-xs font-medium ${getStatusClass(
-                    projectStatus?.name ?? null,
-                  )}`}
-                >
-                  {projectStatus?.name || "-"}
-                </span>
-              </div>
+              <p className="mt-2 flex items-center gap-2 text-base font-semibold text-[#1f1e30]">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#B7FE1A]" />
+                {projectStatus?.name || "-"}
+              </p>
             </div>
           </div>
           {project.description && (
@@ -506,14 +647,14 @@ export default async function PublicProjectPage({
           <div className="mb-4 flex items-end justify-between gap-3">
             <div>
               <h2 className="text-lg font-semibold tracking-tight sm:text-xl">
-                Milestone
+                Milestone Proyek
               </h2>
               <p className="mt-1 text-sm text-[#777777]">
                 Pantau urutan dan status setiap tahapan pekerjaan.
               </p>
             </div>
             <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-medium text-[#666666] ring-1 ring-[#EEEEEE]">
-              {milestones?.length || 0} tahapan
+              {milestones?.length || 0} milestone
             </span>
           </div>
 
@@ -532,6 +673,7 @@ export default async function PublicProjectPage({
                   "in progress",
                   "progress",
                 ].includes(normalized);
+
                 return (
                   <div
                     key={milestone.id}
@@ -547,16 +689,7 @@ export default async function PublicProjectPage({
                               : "bg-[#F1F1EF] text-[#777777]"
                         }`}
                       >
-                        {isComplete ? (
-                          <span
-                            className="material-symbols-outlined text-base"
-                            aria-hidden="true"
-                          >
-                            check
-                          </span>
-                        ) : (
-                          String(index + 1).padStart(2, "0")
-                        )}
+                        {isComplete ? "✓" : String(index + 1).padStart(2, "0")}
                       </div>
                       {index !== milestones.length - 1 && (
                         <div className="mt-1 min-h-5 w-px flex-1 bg-[#EAEAEA]" />
@@ -575,9 +708,9 @@ export default async function PublicProjectPage({
                           )}
                         </div>
                         <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
-                          <StatusBadge status={milestone.status} />
+                          <MilestoneStatusBadge status={milestone.status} />
                           <span className="text-xs text-[#777777]">
-                            Tenggat {formatDate(milestone.due_date)}
+                            Deadline {formatDate(milestone.due_date)}
                           </span>
                         </div>
                       </div>
@@ -609,44 +742,102 @@ export default async function PublicProjectPage({
 
           {tasks && tasks.length > 0 ? (
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-              {tasks.map((task, index) => (
-                <article
-                  key={task.id}
-                  className="rounded-xl border border-[#EEEEEE] bg-white p-4 sm:p-5"
-                >
-                  <div className="flex items-start gap-3">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#F1FFCC] text-xs font-semibold text-[#1f1e30]">
-                      {String(index + 1).padStart(2, "0")}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
-                        <h3 className="break-words text-sm font-semibold leading-5 text-[#1f1e30]">
-                          {task.title}
-                        </h3>
-                        <StatusBadge status={task.status} />
-                      </div>
-                      {task.description && (
-                        <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[#777777]">
-                          {task.description}
-                        </p>
-                      )}
-                      <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-[#777777]">
-                        {task.deadline && (
-                          <span className="inline-flex items-center gap-1.5">
-                            <span
-                              className="material-symbols-outlined text-sm"
-                              aria-hidden="true"
-                            >
-                              calendar_today
-                            </span>
-                            Tenggat {formatDate(task.deadline)}
-                          </span>
+              {tasks.map((task, index) => {
+                const taskMilestone = Array.isArray(task.milestones)
+                  ? task.milestones[0]
+                  : task.milestones;
+
+                return (
+                  <article
+                    key={task.id}
+                    className="rounded-xl border border-[#EEEEEE] bg-white p-4 sm:p-5"
+                  >
+                    <div className="flex items-start gap-3">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#F1FFCC] text-xs font-semibold text-[#1f1e30]">
+                        {String(index + 1).padStart(2, "0")}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+                          <h3 className="break-words text-sm font-semibold leading-5 text-[#1f1e30]">
+                            {task.title}
+                          </h3>
+                          <StatusBadge status={task.status} />
+                        </div>
+
+                        {(taskMilestone?.name || task.deadline) && (
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            {taskMilestone?.name && (
+                              <span className="inline-flex items-center rounded-full bg-[#F1FFCC] px-3 py-1.5 text-xs font-medium text-[#1f1e30]">
+                                {taskMilestone.name}
+                              </span>
+                            )}
+                            {task.deadline && (
+                              <span className="text-xs text-[#777777]">
+                                Deadline {formatDate(task.deadline)}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {task.description && (
+                          <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[#777777]">
+                            {task.description}
+                          </p>
+                        )}
+
+                        {/* LAPORAN TUGAS YANG DISETUJUI */}
+                        {reportsByTask[task.id]?.length > 0 && (
+                          <div className="mt-5 border-t border-[#EEEEEE] pt-4">
+                            <div className="mb-3 flex items-center gap-2">
+                              <span className="material-symbols-outlined text-[18px] text-[#1f1e30]">
+                                assignment
+                              </span>
+                              <h4 className="text-sm font-semibold text-[#1f1e30]">
+                                Laporan Pekerjaan
+                              </h4>
+                            </div>
+
+                            <div className="space-y-4">
+                              {reportsByTask[task.id].map((report) => (
+                                <div
+                                  key={report.id}
+                                  className="rounded-lg border border-[#EEEEEE] bg-[#FAFAF8] p-3 sm:p-4"
+                                >
+                                  <time className="text-xs text-[#888888]">
+                                    {formatDate(report.created_at)}
+                                  </time>
+
+                                  <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[#555555]">
+                                    {report.content}
+                                  </p>
+
+                                  {report.signedImageUrl && (
+                                    <a
+                                      href={report.signedImageUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="mt-3 block overflow-hidden rounded-lg border border-[#EEEEEE] bg-white"
+                                    >
+                                      <Image
+                                        src={report.signedImageUrl}
+                                        alt="Dokumentasi laporan pekerjaan"
+                                        width={1200}
+                                        height={900}
+                                        unoptimized
+                                        className="h-auto max-h-[400px] w-full object-contain"
+                                      />
+                                    </a>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
                         )}
                       </div>
                     </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           ) : (
             <EmptyState text="Belum ada tugas yang ditampilkan untuk klien." />
@@ -658,10 +849,11 @@ export default async function PublicProjectPage({
           <div className="mb-4 flex items-end justify-between gap-3">
             <div>
               <h2 className="text-lg font-semibold tracking-tight sm:text-xl">
-                Update Proyek
+                Pembaruan Proyek
               </h2>
               <p className="mt-1 text-sm text-[#777777]">
-                Informasi terbaru dari tim Enika mengenai perkembangan proyek.
+                Pengumuman dan informasi terbaru dari tim Enika mengenai proyek
+                Anda.
               </p>
             </div>
             <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-medium text-[#666666] ring-1 ring-[#EEEEEE]">
@@ -670,36 +862,27 @@ export default async function PublicProjectPage({
           </div>
 
           {updates && updates.length > 0 ? (
-            <div className="rounded-xl border border-[#EEEEEE] bg-white">
-              {updates.map((update, index) => (
+            <div className="space-y-3">
+              {updates.map((update) => (
                 <article
                   key={update.id}
-                  className="flex gap-3 border-b border-[#EEEEEE] p-4 last:border-b-0 sm:gap-4 sm:p-5"
+                  className="rounded-xl border border-[#EEEEEE] bg-white p-4 sm:p-5"
                 >
-                  <div className="flex shrink-0 flex-col items-center">
+                  <h3 className="break-words text-sm font-semibold text-[#1f1e30] sm:text-base">
+                    {update.title}
+                  </h3>
+                  <time className="mt-1 inline-flex items-center gap-1.5 text-xs text-[#888888] sm:text-sm">
                     <span
-                      className="material-symbols-outlined mt-1 text-[10px] leading-none text-[#B7FE1A]"
+                      className="material-symbols-outlined text-[16px]"
                       aria-hidden="true"
                     >
-                      fiber_manual_record
+                      calendar_today
                     </span>
-                    {index !== updates.length - 1 && (
-                      <span className="mt-1 min-h-6 w-px flex-1 bg-[#EAEAEA]" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-col justify-between gap-1 sm:flex-row sm:items-start">
-                      <h3 className="break-words text-sm font-semibold text-[#1f1e30]">
-                        {update.title}
-                      </h3>
-                      <time className="shrink-0 text-xs text-[#888888]">
-                        {formatDate(update.created_at)}
-                      </time>
-                    </div>
-                    <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[#666666]">
-                      {update.content}
-                    </p>
-                  </div>
+                    {formatDate(update.created_at)}
+                  </time>
+                  <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-[#555555]">
+                    {update.content}
+                  </p>
                 </article>
               ))}
             </div>
@@ -712,7 +895,7 @@ export default async function PublicProjectPage({
         <section className="mb-8">
           <div className="mb-4">
             <h2 className="text-lg font-semibold tracking-tight sm:text-xl">
-              File Proyek
+              Berkas Proyek
             </h2>
             <p className="mt-1 text-sm text-[#777777]">
               Dokumen dan file yang dibagikan untuk proyek ini.
@@ -766,7 +949,7 @@ export default async function PublicProjectPage({
                       >
                         download
                       </span>
-                      Unduh File
+                      Unduh Berkas
                     </a>
                   ) : (
                     <span className="text-xs text-[#777777]">
@@ -780,6 +963,27 @@ export default async function PublicProjectPage({
             <EmptyState text="Belum ada berkas yang dibagikan kepada klien." />
           )}
         </section>
+
+        {/* FOOTER NOTE */}
+        <footer className="rounded-xl border border-[#DDF39A] bg-[#F1FFCC] p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <span
+              className="material-symbols-outlined mt-0.5 text-[20px] text-[#557A00]"
+              aria-hidden="true"
+            >
+              info
+            </span>
+            <div>
+              <h3 className="text-sm font-semibold text-[#1f1e30]">
+                Informasi untuk Klien
+              </h3>
+              <p className="mt-1 text-sm leading-6 text-[#555555]">
+                Halaman ini menampilkan perkembangan proyek dan informasi yang
+                dibagikan oleh tim Enika kepada klien.
+              </p>
+            </div>
+          </div>
+        </footer>
       </main>
     </div>
   );

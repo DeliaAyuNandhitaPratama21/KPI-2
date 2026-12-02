@@ -17,6 +17,7 @@ type ProjectUpdate = {
   project_id: string;
   title: string;
   content: string;
+  link: string | null;
   client_visible: boolean | null;
   created_by: string | null;
 };
@@ -88,7 +89,15 @@ export default function EditProjectUpdatePage() {
   const [projectId, setProjectId] = useState("");
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
+  const [link, setLink] = useState("");
   const [clientVisible, setClientVisible] = useState(false);
+  const [initialValues, setInitialValues] = useState<{
+    projectId: string;
+    title: string;
+    content: string;
+    link: string;
+    clientVisible: boolean;
+  } | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -149,7 +158,7 @@ export default function EditProjectUpdatePage() {
         // MEMUAT UPDATE
         const { data: updateData, error: updateError } = await supabase
           .from("project_updates")
-          .select("id, project_id, title, content, client_visible, created_by")
+          .select("id, project_id, title, content, link, client_visible, created_by")
           .eq("id", updateId)
           .single();
 
@@ -204,8 +213,16 @@ export default function EditProjectUpdatePage() {
         setProjectId(update.project_id);
         setTitle(update.title || "");
         setContent(update.content || "");
+        setLink(update.link || "");
 
         setClientVisible(Boolean(update.client_visible));
+        setInitialValues({
+          projectId: update.project_id,
+          title: update.title || "",
+          content: update.content || "",
+          link: update.link || "",
+          clientVisible: Boolean(update.client_visible),
+        });
       } catch (loadError) {
         console.error("Gagal memuat pembaruan proyek:", loadError);
 
@@ -286,7 +303,7 @@ export default function EditProjectUpdatePage() {
       // MEMUAT DATA UPDATE LAMA
       const { data: oldUpdate, error: oldUpdateError } = await supabase
         .from("project_updates")
-        .select("id, project_id, title, content, client_visible, created_by")
+        .select("id, project_id, title, content, link, client_visible, created_by")
         .eq("id", updateId)
         .single();
 
@@ -326,6 +343,7 @@ export default function EditProjectUpdatePage() {
         project_id: projectId,
         title: title.trim(),
         content: content.trim(),
+        link: link.trim() || null,
         client_visible: clientVisible,
       };
 
@@ -395,6 +413,14 @@ export default function EditProjectUpdatePage() {
       setSaving(false);
     }
   }
+
+  const hasChanges =
+    initialValues !== null &&
+    (projectId !== initialValues.projectId ||
+      title !== initialValues.title ||
+      content !== initialValues.content ||
+      link !== initialValues.link ||
+      clientVisible !== initialValues.clientVisible);
 
   // LOADING STATE
   if (loading) {
@@ -538,6 +564,28 @@ export default function EditProjectUpdatePage() {
           />
         </div>
 
+        {/* LINK OPSIONAL */}
+        <div className={fieldClass}>
+          <label htmlFor="link" className={TEXT.label}>
+            Link (Opsional)
+          </label>
+
+          <input
+            id="link"
+            type="url"
+            value={link}
+            onChange={(e) => setLink(e.target.value)}
+            placeholder="https://..."
+            className={TEXT.input}
+            disabled={saving}
+          />
+
+          <p className="text-xs leading-5 text-[#777777]">
+            Link preview website, desain, Drive, atau referensi lainnya. Jika diisi,
+            tombol link akan ditampilkan pada halaman proyek publik.
+          </p>
+        </div>
+
         {/* VISIBILITAS KLIEN */}
         <div className="flex items-start gap-3 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] p-4">
             <input
@@ -570,7 +618,7 @@ export default function EditProjectUpdatePage() {
 
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || !hasChanges}
             className={TEXT.primaryButton}
           >
             {saving ? "Menyimpan..." : "Simpan"}

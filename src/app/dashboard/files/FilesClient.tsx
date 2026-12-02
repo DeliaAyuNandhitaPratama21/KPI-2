@@ -62,6 +62,7 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
   const [files, setFiles] = useState<FileRecord[]>([]);
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [expandedProjectIds, setExpandedProjectIds] = useState<string[]>([]);
 
   // Terapkan pencarian setelah pengguna berhenti mengetik selama 500 ms.
   useEffect(() => {
@@ -75,6 +76,10 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<FileRecord | null>(null);
+  const [visibilityTarget, setVisibilityTarget] = useState<FileRecord | null>(
+    null,
+  );
+  const [visibilityError, setVisibilityError] = useState("");
   const [deleteError, setDeleteError] = useState("");
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [updatingVisibilityId, setUpdatingVisibilityId] = useState<
@@ -84,6 +89,7 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [pendingDeleteSuccess, setPendingDeleteSuccess] = useState("");
+  const [expandAllAfterAction, setExpandAllAfterAction] = useState(false);
 
   useEffect(() => {
     if (!success) return;
@@ -92,7 +98,19 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
     return () => clearTimeout(timeout);
   }, [success]);
 
-  // Tampilkan notifikasi penghapusan setelah scroll ke atas selesai.
+  // NOTIFIKASI SETELAH UNGGAH ATAU EDIT DARI HALAMAN LAIN
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const successType = params.get("success");
+
+    if (successType === "uploaded") {
+      setActionSuccess("File berhasil diunggah.");
+    } else if (successType === "updated") {
+      setActionSuccess("File berhasil diperbarui.");
+    }
+  }, []);
+
+  // Tampilkan notifikasi setelah scroll ke atas selesai.
   useEffect(() => {
     if (!pendingDeleteSuccess) return;
 
@@ -200,6 +218,7 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
 
   // LOAD FILES DARI PROYEK AKTIF.
   // Staff hanya melihat file yang terhubung dengan tugas yang ditugaskan kepadanya.
+  // LOAD FILES DARI PROYEK AKTIF.
   async function loadFiles(currentRole: string, currentUserId: string) {
     setError("");
 
@@ -223,40 +242,38 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
       }
     }
 
-    let query = supabase
-      .from("files")
-      .select(
-        `
-        id,
-        project_id,
-        uploaded_by,
-        task_id,
-        file_name,
-        storage_path,
-        mime_type,
-        file_size,
-        client_visible,
-        created_at,
-        projects (
-          project_name,
-          is_archived
-        ),
-        tasks!files_task_id_fkey (
-          title
-        ),
-        uploader:users!files_uploaded_by_fkey (
-          name,
-          role
-        )
-      `,
-      );
+    let query = supabase.from("files").select(
+      `
+      id,
+      project_id,
+      uploaded_by,
+      task_id,
+      file_name,
+      storage_path,
+      mime_type,
+      file_size,
+      client_visible,
+      created_at,
+      projects (
+        project_name,
+        is_archived
+      ),
+      tasks!files_task_id_fkey (
+        title
+      ),
+      uploader:users!files_uploaded_by_fkey (
+        name,
+        role
+      )
+    `,
+    );
 
     if (currentRole === "Staff") {
-      // RLS projects tidak memberikan akses baca proyek secara umum kepada Staff.
-      // File Staff tetap dimuat berdasarkan task yang ditugaskan kepadanya.
-      // Jangan gunakan inner join atau filter projects.is_archived di sini,
-      // karena relasi projects dapat tidak terlihat oleh Staff.
-      query = query.in("task_id", assignedTaskIds);
+      // Staff mengambil file Task miliknya dan file umum.
+      // RLS membatasi file umum hanya pada proyek terkait.
+      query = query.or(
+        `task_id.in.(${assignedTaskIds.join(",")}),task_id.is.null`,
+      );
     } else {
       // Admin dan PM hanya melihat file dari proyek aktif.
       query = query.eq("projects.is_archived", false);
@@ -341,6 +358,69 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
     );
   });
 
+  // Kelompokkan file berdasarkan proyek untuk tampilan dropdown.
+  const projectGroups = Array.from(
+    filteredFiles.reduce((groups, file) => {
+      const project = getProject(file.projects);
+      const existing = groups.get(file.project_id);
+      if (existing) existing.files.push(file);
+      else
+        groups.set(file.project_id, {
+          projectId: file.project_id,
+          projectName:
+            role === "Staff"
+              ? "Proyek terkait tugas"
+              : project?.project_name || "Proyek tanpa nama",
+          files: [file],
+        });
+      return groups;
+    }, new Map<string, { projectId: string; projectName: string; files: FileRecord[] }>()),
+  )
+    .map(([, group]) => group)
+    .sort((a, b) => a.projectName.localeCompare(b.projectName, "id"));
+
+  // Membuka dropdown secara terpisah dari proses scroll/notifikasi.
+  // Flag tetap tersimpan sampai daftar grup proyek selesai tersedia.
+  const projectGroupIdsKey = projectGroups
+    .map((project) => String(project.projectId))
+    .join("|");
+
+  function setActionSuccess(message: string) {
+    setExpandAllAfterAction(true);
+    setPendingDeleteSuccess(message);
+  }
+
+  useEffect(() => {
+    if (!expandAllAfterAction || !projectGroupIdsKey) return;
+    setExpandedProjectIds(projectGroups.map((project) => project.projectId));
+    setExpandAllAfterAction(false);
+  }, [expandAllAfterAction, projectGroupIdsKey]);
+
+  function toggleProject(projectId: string) {
+    setExpandedProjectIds((current) =>
+      current.includes(projectId)
+        ? current.filter((id) => id !== projectId)
+        : [...current, projectId],
+    );
+  }
+
+  function ChevronIcon() {
+    return (
+      <svg
+        className="h-6 w-6"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+    );
+  }
+
   // DOWNLOAD FILE
   async function handleDownload(file: FileRecord) {
     if (downloadingId || deletingId === file.id) return;
@@ -362,12 +442,18 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
         );
       }
 
-      // Tampilkan notifikasi setelah tautan unduhan berhasil dibuat.
-      setPendingDeleteSuccess("Unduhan file berhasil dimulai.");
+      // Scroll ke atas terlebih dahulu, lalu tampilkan notifikasi unduhan.
+      setActionSuccess("Unduhan file berhasil dimulai.");
 
-      // Arahkan browser ke signed URL dengan Content-Disposition attachment,
-      // sehingga file diunduh, bukan dibuka di tab baru.
-      window.location.assign(data.signedUrl);
+      // Trigger unduhan tanpa navigasi/reload halaman, agar dropdown proyek
+      // tetap terbuka setelah aksi download.
+      const downloadLink = document.createElement("a");
+      downloadLink.href = data.signedUrl;
+      downloadLink.download = file.file_name;
+      downloadLink.style.display = "none";
+      document.body.appendChild(downloadLink);
+      downloadLink.click();
+      downloadLink.remove();
     } catch (err) {
       setError(
         err instanceof Error
@@ -379,19 +465,22 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
     }
   }
 
-  // UBAH VISIBILITAS FILE
-  async function handleToggleVisibility(file: FileRecord) {
+  // BUKA POPUP KONFIRMASI VISIBILITAS FILE
+  function handleToggleVisibility(file: FileRecord) {
+    if (updatingVisibilityId !== null) return;
+    setVisibilityError("");
+    setVisibilityTarget(file);
+  }
+
+  // KONFIRMASI UBAH VISIBILITAS FILE
+  async function confirmVisibilityChange() {
+    if (!visibilityTarget || updatingVisibilityId !== null) return;
+
+    const file = visibilityTarget;
     const newVisibility = !file.client_visible;
 
-    const confirmed = window.confirm(
-      newVisibility
-        ? `Tampilkan file "${file.file_name}" kepada klien?\n\nKlien dapat melihat file ini melalui halaman proyek publik.`
-        : `Sembunyikan file "${file.file_name}" dari klien?\n\nFile hanya dapat dilihat oleh tim internal.`,
-    );
-
-    if (!confirmed) return;
-
     setUpdatingVisibilityId(file.id);
+    setVisibilityError("");
     setError("");
     setSuccess("");
 
@@ -453,16 +542,17 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
         ),
       );
 
-      setSuccess(
+      setVisibilityTarget(null);
+      setActionSuccess(
         newVisibility
           ? "File berhasil ditampilkan kepada klien."
           : "File berhasil disembunyikan dari klien.",
       );
     } catch (err) {
       if (err instanceof Error) {
-        setError(err.message);
+        setVisibilityError(err.message);
       } else {
-        setError("Terjadi kesalahan saat mengubah visibilitas file.");
+        setVisibilityError("Terjadi kesalahan saat mengubah visibilitas file.");
       }
     } finally {
       setUpdatingVisibilityId(null);
@@ -480,10 +570,14 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
   async function confirmDelete() {
     if (!deleteTarget || deletingId) return;
 
-    // Hanya Admin dan PM yang boleh menghapus file.
+    // Admin dan PM mengikuti izin yang sudah ada.
+    // Staff hanya boleh menghapus file yang diunggah oleh dirinya sendiri.
     // RLS tetap menjadi pengamanan utama di database.
-    if (role !== "Admin" && role !== "Project Manager") {
-      setDeleteError("Kamu tidak memiliki izin untuk menghapus file.");
+    const isOwnStaffFile =
+      role === "Staff" && deleteTarget.uploaded_by === currentUserId;
+
+    if (role !== "Admin" && role !== "Project Manager" && !isOwnStaffFile) {
+      setDeleteError("Kamu hanya bisa menghapus file yang kamu unggah sendiri.");
       return;
     }
 
@@ -553,11 +647,11 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
           storageError,
         );
 
-        setPendingDeleteSuccess(
+        setActionSuccess(
           "Data file berhasil dihapus dari database, tetapi file fisik gagal dihapus dari Storage. Perlu pembersihan Storage.",
         );
       } else {
-        setPendingDeleteSuccess("File berhasil dihapus.");
+        setActionSuccess("File berhasil dihapus.");
       }
     } catch (err) {
       setDeleteError(
@@ -605,7 +699,7 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
             type="search"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Cari file, proyek, atau tugas..."
+            placeholder="Cari proyek, file, atau tugas..."
             className="w-full min-w-0 bg-transparent text-sm text-[#1f1e30] outline-none placeholder:text-[#999999] [appearance:none] [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
           />
 
@@ -677,168 +771,237 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
         </div>
 
         {filteredFiles.length > 0 ? (
-          <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#D6D3D1] scrollbar-track-transparent hover:scrollbar-thumb-[#A8A8A8]">
-            <table
-              className={`w-full ${
-                role === "Admin" || role === "Project Manager"
-                  ? "min-w-[1200px]"
-                  : "min-w-[1000px]"
-              }`}
-            >
-              <thead>
-                <tr className="border-b border-[#EEEEEE] bg-[#fafaf9] text-left text-xs font-semibold uppercase tracking-wide text-[#777777]">
-                  <th className="whitespace-nowrap px-6 py-4">Nama File</th>
-                  <th className="px-6 py-4">Proyek</th>
-                  {(role === "Admin" || role === "Project Manager") && (
-                    <th className="whitespace-nowrap px-6 py-4">
-                      Diunggah Oleh
-                    </th>
+          <div className="space-y-4 p-4">
+            {projectGroups.map((project) => {
+              const isExpanded = expandedProjectIds.includes(project.projectId);
+              return (
+                <div
+                  key={project.projectId}
+                  className="overflow-hidden rounded-2xl border border-[#EEEEEE] bg-white shadow-[0_2px_10px_rgba(31,30,48,0.04)]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleProject(project.projectId)}
+                    aria-expanded={isExpanded}
+                    className="flex w-full flex-col gap-4 p-5 text-left sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-6"
+                  >
+                    <div className="flex min-w-0 items-center gap-4">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#f1ffcc] text-[#1f1e30]">
+                        <FileIcon />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="truncate text-sm font-semibold text-[#1f1e30]">
+                          {project.projectName}
+                        </h3>
+                        <p className="mt-1 text-sm text-[#777777]">
+                          {project.files.length} file
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex w-full flex-wrap items-center gap-5 sm:ml-auto sm:w-auto sm:flex-nowrap sm:justify-end sm:gap-6">
+                      <div className="flex min-w-[145px] flex-none items-center gap-3">
+                        <svg
+                          className="h-5 w-5 shrink-0 text-[#777777]"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.8"
+                          aria-hidden="true"
+                        >
+                          <rect x="3" y="5" width="18" height="16" rx="2" />
+                          <path
+                            d="M16 3v4M8 3v4M3 10h18"
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                        <div>
+                          <p className="text-xs text-[#777777]">File terbaru</p>
+                          <p className="mt-0.5 whitespace-nowrap text-sm font-medium text-[#1f1e30]">
+                            {formatDate(project.files[0]?.created_at)}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`ml-auto shrink-0 text-[#777777] transition-transform ${isExpanded ? "rotate-180" : ""}`}
+                      >
+                        <ChevronIcon />
+                      </span>
+                    </div>
+                  </button>
+                  {isExpanded && (
+                    <div className="border-t border-[#EEEEEE]">
+                      <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#D6D3D1] scrollbar-track-transparent hover:scrollbar-thumb-[#A8A8A8]">
+                        <table
+                          className={`w-full table-auto border-collapse ${role === "Admin" || role === "Project Manager" ? "min-w-[1100px]" : "min-w-[900px]"}`}
+                        >
+                          <thead>
+                            <tr className="border-b border-[#EEEEEE] bg-[#fafaf9] text-left text-xs font-semibold uppercase tracking-wide text-[#777777]">
+                              <th className="whitespace-nowrap px-7 py-4">
+                                Nama File
+                              </th>
+                              {(role === "Admin" ||
+                                role === "Project Manager") && (
+                                <th className="whitespace-nowrap px-7 py-4">
+                                  Diunggah Oleh
+                                </th>
+                              )}
+                              <th className="whitespace-nowrap px-7 py-4">
+                                Ukuran
+                              </th>
+                              <th className="whitespace-nowrap px-7 py-4">
+                                Tanggal
+                              </th>
+                              <th className="whitespace-nowrap px-7 py-4">
+                                Visibilitas
+                              </th>
+                              <th className="whitespace-nowrap px-7 py-4 text-center">
+                                Tindakan
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {project.files.map((file) => {
+                              const uploader = getUploader(file.uploader);
+                              const task = getTask(file.tasks);
+                              const canManage =
+                                role === "Admin" || role === "Project Manager";
+                              const canEdit =
+                                canManage ||
+                                (role === "Staff" && file.uploaded_by === currentUserId);
+                              const canDelete =
+                                canManage ||
+                                (role === "Staff" && file.uploaded_by === currentUserId);
+
+                              return (
+                                <tr
+                                  key={file.id}
+                                  className="border-b border-[#EEEEEE] last:border-b-0"
+                                >
+                                  {/* FILE */}
+                                  <td className="px-7 py-4 align-middle">
+                                    <p className={TEXT.primary}>
+                                      <span className="break-all">
+                                        {file.file_name}
+                                      </span>
+                                    </p>
+
+                                    <p className="mt-1 break-all text-xs text-[#777777]">
+                                      {task?.title ||
+                                        "File tidak terkait tugas"}
+                                    </p>
+                                  </td>
+
+                                  {/* UPLOADER - ADMIN DAN PM */}
+                                  {canManage && (
+                                    <td className="px-7 py-4 align-middle">
+                                      <p
+                                        className={`${TEXT.primary} break-words`}
+                                      >
+                                        {uploader?.name ||
+                                          "Pengguna tidak diketahui"}
+                                      </p>
+                                      <p className="mt-1 text-xs text-[#777777]">
+                                        {uploader?.role || "-"}
+                                      </p>
+                                    </td>
+                                  )}
+
+                                  {/* SIZE */}
+                                  <td className="whitespace-nowrap px-7 py-4 align-middle">
+                                    <span className="text-xs text-[#555563]">
+                                      {formatSize(file.file_size)}
+                                    </span>
+                                  </td>
+
+                                  {/* DATE */}
+                                  <td className="whitespace-nowrap px-7 py-4 align-middle">
+                                    <span className="text-xs text-[#555563]">
+                                      {formatDate(file.created_at)}
+                                    </span>
+                                  </td>
+
+                                  {/* VISIBILITY */}
+                                  <td className="px-7 py-4 align-middle">
+                                    <div className="flex min-h-full items-center">
+                                      {canManage ? (
+                                        <VisibilityToggle
+                                          checked={file.client_visible}
+                                          disabled={
+                                            updatingVisibilityId === file.id ||
+                                            deletingId === file.id
+                                          }
+                                          onChange={() =>
+                                            handleToggleVisibility(file)
+                                          }
+                                        />
+                                      ) : (
+                                        <VisibilityBadge
+                                          clientVisible={file.client_visible}
+                                        />
+                                      )}
+                                    </div>
+                                  </td>
+
+                                  {/* ACTION */}
+                                  <td className="px-7 py-4 align-middle">
+                                    <div className="flex items-center justify-start gap-2">
+                                      {canEdit && (
+                                        <Link
+                                          href={`/dashboard/files/${file.id}/edit`}
+                                          className={editButtonClass}
+                                        >
+                                          Edit
+                                        </Link>
+                                      )}
+
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDownload(file)}
+                                        disabled={
+                                          deletingId === file.id ||
+                                          updatingVisibilityId === file.id ||
+                                          downloadingId === file.id
+                                        }
+                                        className={downloadButtonClass}
+                                      >
+                                        {downloadingId === file.id
+                                          ? "Mengunduh..."
+                                          : "Unduh"}
+                                      </button>
+
+                                      {canDelete && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDelete(file)}
+                                          disabled={
+                                            deletingId === file.id ||
+                                            updatingVisibilityId === file.id ||
+                                            downloadingId === file.id
+                                          }
+                                          className={deleteButtonClass}
+                                        >
+                                          {deletingId === file.id
+                                            ? "Menghapus..."
+                                            : "Hapus"}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
                   )}
-                  <th className="whitespace-nowrap px-6 py-4">Ukuran</th>
-                  <th className="whitespace-nowrap px-6 py-4">Tanggal</th>
-                  <th className="whitespace-nowrap px-6 py-4">Visibilitas</th>
-                  <th className="whitespace-nowrap px-6 py-4 text-center">
-                    Tindakan
-                  </th>
-                </tr>
-              </thead>
-
-              <tbody>
-                {filteredFiles.map((file) => {
-                  const project = getProject(file.projects);
-                  const uploader = getUploader(file.uploader);
-                  const canManage =
-                    role === "Admin" || role === "Project Manager";
-
-                  return (
-                    <tr
-                      key={file.id}
-                      className="border-b border-[#EEEEEE] last:border-b-0"
-                    >
-                      {/* FILE */}
-                      <td className="px-6 py-4 align-middle">
-                        <p className={TEXT.primary}>
-                          <span className="break-all">{file.file_name}</span>
-                        </p>
-
-                        <p className="mt-1 break-all text-xs text-[#777777]">
-                          {file.mime_type || "Tipe file tidak diketahui"}
-                        </p>
-                      </td>
-
-                      {/* PROJECT */}
-                      <td
-                        className={`max-w-[280px] px-6 py-4 align-middle ${TEXT.secondary}`}
-                      >
-                        {role === "Staff"
-                          ? "Proyek terkait tugas"
-                          : project?.project_name || "-"}
-                      </td>
-
-                      {/* UPLOADER - ADMIN DAN PM */}
-                      {canManage && (
-                        <td className="px-6 py-4 align-middle">
-                          <p className={`${TEXT.primary} break-words`}>
-                            {uploader?.name || "Pengguna tidak diketahui"}
-                          </p>
-                          <p className="mt-1 text-xs text-[#777777]">
-                            {uploader?.role || "-"}
-                          </p>
-                        </td>
-                      )}
-
-                      {/* SIZE */}
-                      <td
-                        className={`whitespace-nowrap px-6 py-4 align-middle ${TEXT.secondary}`}
-                      >
-                        {formatSize(file.file_size)}
-                      </td>
-
-                      {/* DATE */}
-                      <td className="whitespace-nowrap px-6 py-4 align-middle">
-                        <span className={TEXT.secondary}>
-                          {formatDate(file.created_at)}
-                        </span>
-                      </td>
-
-                      {/* VISIBILITY */}
-                      <td className="px-6 py-4 align-middle">
-                        <div className="flex min-h-full items-center">
-                          {canManage ? (
-                            <VisibilityToggle
-                              checked={file.client_visible}
-                              disabled={
-                                updatingVisibilityId === file.id ||
-                                deletingId === file.id
-                              }
-                              onChange={() => handleToggleVisibility(file)}
-                            />
-                          ) : (
-                            <VisibilityBadge
-                              clientVisible={file.client_visible}
-                            />
-                          )}
-                        </div>
-                      </td>
-
-                      {/* ACTION */}
-                      <td className="px-6 py-4 align-middle">
-                        <div className="flex items-center justify-start gap-2">
-                          {canManage && (
-                            <Link
-                              href={`/dashboard/files/${file.id}/edit`}
-                              className={editButtonClass}
-                            >
-                              Edit
-                            </Link>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => handleDownload(file)}
-                            disabled={
-                              deletingId === file.id ||
-                              updatingVisibilityId === file.id ||
-                              downloadingId === file.id
-                            }
-                            className={downloadButtonClass}
-                          >
-                            {downloadingId === file.id
-                              ? "Mengunduh..."
-                              : "Unduh"}
-                          </button>
-
-                          {canManage && (
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(file)}
-                              disabled={
-                                deletingId === file.id ||
-                                updatingVisibilityId === file.id ||
-                                downloadingId === file.id
-                              }
-                              className={deleteButtonClass}
-                            >
-                              {deletingId === file.id
-                                ? "Menghapus..."
-                                : "Hapus"}
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                </div>
+              );
+            })}
           </div>
         ) : (
           /* EMPTY STATE */
-          <div
-            className={`flex flex-col items-center justify-center px-5 py-13 text-center ${
-              role === "Staff" ? "min-h-[254px]" : ""
-            }`}
-          >
+          <div className="flex min-h-[254px] flex-col items-center justify-center px-5 py-13 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#f1ffcc]">
               <FileIcon />
             </div>
@@ -853,15 +1016,7 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
                 : "Belum ada file yang terdaftar untuk ditampilkan."}
             </p>
 
-            {keyword ? (
-              <button
-                type="button"
-                onClick={() => setSearchInput("")}
-                className="mt-5 inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[#1f1e30] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#333247] sm:w-[130px]"
-              >
-                Reset Pencarian
-              </button>
-            ) : (
+            {!keyword && (
               <Link
                 href="/dashboard/files/new"
                 className="mt-5 inline-flex justify-center whitespace-nowrap text-sm font-medium text-[#65A30D] transition-colors hover:text-[#4D7C0F]"
@@ -872,6 +1027,106 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
           </div>
         )}
       </section>
+
+      {/* POPUP KONFIRMASI VISIBILITAS FILE */}
+      {visibilityTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 py-6 backdrop-blur-sm"
+          onClick={() => {
+            if (updatingVisibilityId === null) {
+              setVisibilityTarget(null);
+              setVisibilityError("");
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="visibility-file-title"
+            className="w-full max-w-sm rounded-2xl border border-[#EEEEEE] bg-white p-6 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div
+              className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl ${visibilityTarget.client_visible ? "bg-[#f1ffcc]" : "bg-[#F1FFCC]"} text-[#1f1e30]`}
+            >
+              <span
+                className="material-symbols-outlined"
+                aria-hidden="true"
+                style={{
+                  fontSize: "28px",
+                  fontWeight: 400,
+                  fontStyle: "normal",
+                  lineHeight: 1,
+                  letterSpacing: "normal",
+                  textTransform: "none",
+                  whiteSpace: "nowrap",
+                  wordWrap: "normal",
+                  direction: "ltr",
+                  fontFeatureSettings: '"liga"',
+                  WebkitFontSmoothing: "antialiased",
+                }}
+              >
+                {visibilityTarget.client_visible
+                  ? "visibility_off"
+                  : "visibility"}
+              </span>
+            </div>
+            <h2
+              id="visibility-file-title"
+              className="mt-5 text-center text-lg font-semibold text-[#1f1e30]"
+            >
+              {visibilityTarget.client_visible
+                ? "Sembunyikan File?"
+                : "Tampilkan File kepada Klien?"}
+            </h2>
+            <div className="mx-auto mt-4 w-full max-w-[300px] text-center">
+              <p className="text-sm leading-6 text-[#777777] [text-wrap:balance]">
+                {visibilityTarget.client_visible
+                  ? "File ini tidak akan dapat dilihat klien lagi dan hanya tersedia untuk tim internal."
+                  : "Klien dapat melihat file ini melalui halaman proyek publik."}
+              </p>
+              <div className="mt-3 w-full rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] px-3 py-3">
+                <p className="break-all text-sm font-semibold leading-6 text-[#1f1e30]">
+                  {visibilityTarget.file_name}
+                </p>
+              </div>
+            </div>
+            {visibilityError && (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600"
+              >
+                {visibilityError}
+              </div>
+            )}
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-center">
+              <button
+                type="button"
+                disabled={updatingVisibilityId !== null}
+                onClick={() => {
+                  setVisibilityTarget(null);
+                  setVisibilityError("");
+                }}
+                className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#1f1e30] px-5 text-sm font-normal text-white transition-colors hover:bg-[#333247] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={updatingVisibilityId !== null}
+                onClick={confirmVisibilityChange}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-5 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
+              >
+                {updatingVisibilityId !== null
+                  ? "Memproses..."
+                  : visibilityTarget.client_visible
+                    ? "Sembunyikan"
+                    : "Tampilkan"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* POPUP KONFIRMASI HAPUS FILE */}
       {deleteTarget && (
@@ -891,22 +1146,26 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
             className="w-full max-w-sm rounded-2xl border border-[#EEEEEE] bg-white p-6 shadow-xl"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f1ffcc] text-[#1f1e30]">
-              <svg
-                className="h-7 w-7"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#fce2d3] text-[#1f1e30]">
+              <span
+                className="material-symbols-outlined"
                 aria-hidden="true"
+                style={{
+                  fontSize: "28px",
+                  fontWeight: 400,
+                  fontStyle: "normal",
+                  lineHeight: 1,
+                  letterSpacing: "normal",
+                  textTransform: "none",
+                  whiteSpace: "nowrap",
+                  wordWrap: "normal",
+                  direction: "ltr",
+                  fontFeatureSettings: '"liga"',
+                  WebkitFontSmoothing: "antialiased",
+                }}
               >
-                <path d="M3 6h18" />
-                <path d="M8 6V4h8v2" />
-                <path d="m19 6-1 14H6L5 6" />
-                <path d="M10 11v5M14 11v5" />
-              </svg>
+                delete
+              </span>
             </div>
 
             <h2
@@ -958,7 +1217,7 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
                 onClick={confirmDelete}
                 className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-5 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
               >
-                {deletingId !== null ? "Menghapus..." : "Ya, Hapus"}
+                {deletingId !== null ? "Menghapus..." : "Hapus"}
               </button>
             </div>
           </div>
@@ -1003,7 +1262,7 @@ function VisibilityToggle({
       </span>
 
       <span className="text-xs font-medium text-[#555563]">
-        {checked ? "Client" : "Internal"}
+        {checked ? "Klien" : "Internal"}
       </span>
     </button>
   );

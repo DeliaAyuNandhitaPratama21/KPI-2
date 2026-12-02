@@ -160,7 +160,7 @@ export default function LogoutButton() {
                   disabled={loading}
                   className="inline-flex h-11 flex-1 cursor-pointer items-center justify-center rounded-xl bg-[#B7FE1A] px-4 text-sm font-[600] [font-family:inherit] text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {loading ? "Logging out..." : "Ya, Logout"}
+                  {loading ? "Logging out..." : "Logout"}
                 </button>
               </div>
             </div>

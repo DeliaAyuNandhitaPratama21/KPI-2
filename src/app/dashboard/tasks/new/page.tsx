@@ -270,7 +270,7 @@ export default function NewTaskPage() {
           .from("users")
           .select("id, name, role")
           .in("id", allowedUserIds)
-          .in("role", ["Project Manager", "Staff"])
+          .eq("role", "Staff")
           .order("name", { ascending: true });
 
         if (usersError) {
@@ -406,29 +406,17 @@ export default function NewTaskPage() {
       return;
     }
 
-    // VALIDASI PENANGGUNG JAWAB
-    // PM wajib memilih dirinya sendiri atau Staff agar sesuai dengan kebijakan RLS.
-    if (userRole === "Project Manager" && !assignedTo) {
-      setError("Project Manager wajib memilih penanggung jawab tugas.");
+    // VALIDASI PENANGGUNG JAWAB: hanya Staff yang dapat ditugaskan.
+    if (!assignedTo) {
+      setError("Silakan pilih Staff sebagai penanggung jawab tugas.");
       return;
     }
 
-    if (assignedTo) {
-      const selectedUser = assignees.find((user) => user.id === assignedTo);
+    const selectedUser = assignees.find((user) => user.id === assignedTo);
 
-      const isValidAssignee =
-        selectedUser?.role === "Staff" ||
-        (userRole === "Admin" && selectedUser?.role === "Project Manager") ||
-        (userRole === "Project Manager" &&
-          selectedUser?.id === currentUserId &&
-          selectedUser?.role === "Project Manager");
-
-      if (!isValidAssignee) {
-        setError(
-          "Penanggung jawab harus merupakan Project Manager proyek atau Staff yang terdaftar sebagai anggota proyek ini.",
-        );
-        return;
-      }
+    if (selectedUser?.role !== "Staff") {
+      setError("Penanggung jawab tugas harus merupakan Staff.");
+      return;
     }
 
     setSaving(true);
@@ -659,17 +647,14 @@ export default function NewTaskPage() {
 
             {assignees.map((user) => (
               <option key={user.id} value={user.id}>
-                {user.name}
-                {user.id === currentUserId && user.role === "Project Manager"
-                  ? " — Saya (Project Manager)"
-                  : ` — ${user.role}`}
+                {user.name} — Staff
               </option>
             ))}
           </CustomSelect>
 
           {projectId && !loadingAssignees && assignees.length === 0 && (
             <p className="text-xs leading-5 text-[#777777]">
-              Belum ada Project Manager atau Staff yang terdaftar sebagai anggota proyek ini.
+              Belum ada Staff yang terdaftar sebagai anggota proyek ini.
             </p>
           )}
         </div>

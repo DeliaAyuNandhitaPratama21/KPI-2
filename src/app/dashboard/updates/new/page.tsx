@@ -105,6 +105,7 @@ export default function AddProjectUpdatePage() {
   const [projectId, setProjectId] = useState("");
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
+  const [link, setLink] = useState("");
   const [clientVisible, setClientVisible] = useState(false);
 
   const [loadingProjects, setLoadingProjects] = useState(true);
@@ -266,6 +267,7 @@ export default function AddProjectUpdatePage() {
           project_id: selectedProjectId,
           title: title.trim(),
           content: content.trim(),
+          link: link.trim() || null,
           client_visible: finalClientVisible,
           created_by: user.id,
         })
@@ -398,6 +400,28 @@ export default function AddProjectUpdatePage() {
             disabled={saving}
             required
           />
+        </div>
+
+        {/* LINK OPSIONAL */}
+        <div className={fieldClass}>
+          <label htmlFor="link" className={TEXT.label}>
+            Link (Opsional)
+          </label>
+
+          <input
+            id="link"
+            type="url"
+            value={link}
+            onChange={(e) => setLink(e.target.value)}
+            placeholder="https://..."
+            className={TEXT.input}
+            disabled={saving}
+          />
+
+          <p className="text-xs leading-5 text-[#777777]">
+            Link preview website, desain, Drive, atau referensi lainnya. Jika diisi,
+            tombol link akan ditampilkan pada halaman proyek publik.
+          </p>
         </div>
 
         {/* VISIBILITAS KLIEN */}

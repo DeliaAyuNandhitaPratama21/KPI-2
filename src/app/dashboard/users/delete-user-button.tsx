@@ -8,26 +8,27 @@ type DeleteUserButtonProps = {
   action: (formData: FormData) => Promise<void>;
 };
 
-export function DebouncedUserSearch({
-  initialSearch,
-  deleted = false,
+export function UsersSuccessNotification({
+  created,
+  updated,
+  deleted,
 }: {
-  initialSearch: string;
-  deleted?: boolean;
+  created: boolean;
+  updated: boolean;
+  deleted: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const [searchInput, setSearchInput] = useState(initialSearch);
-  const [deleteSuccess, setDeleteSuccess] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
 
   useEffect(() => {
-    setSearchInput(initialSearch);
-  }, [initialSearch]);
+    if (!created && !updated && !deleted) return;
 
-  // Setelah server mengonfirmasi penghapusan dan daftar diperbarui,
-  // scroll ke atas terlebih dahulu sebelum menampilkan notifikasi.
-  useEffect(() => {
-    if (!deleted) return;
+    const message = created
+      ? "Pengguna berhasil ditambahkan."
+      : updated
+        ? "Pengguna berhasil diperbarui."
+        : "Pengguna berhasil dihapus.";
 
     let finished = false;
     let fallbackTimeout: number | undefined;
@@ -39,14 +40,18 @@ export function DebouncedUserSearch({
       if (fallbackTimeout !== undefined) {
         window.clearTimeout(fallbackTimeout);
       }
-      window.removeEventListener("scrollend", showNotification);
-      setDeleteSuccess("Pengguna berhasil dihapus.");
 
-      // Hapus parameter deleted agar notifikasi tidak muncul lagi saat refresh,
-      // sambil mempertahankan parameter pencarian yang sedang aktif.
+      window.removeEventListener("scrollend", showNotification);
+      setSuccessMessage(message);
+
+      // Hapus parameter notifikasi agar tidak muncul kembali saat refresh.
       const params = new URLSearchParams(window.location.search);
+      params.delete("created");
+      params.delete("updated");
       params.delete("deleted");
+
       const query = params.toString();
+
       router.replace(query ? `${pathname}?${query}` : pathname, {
         scroll: false,
       });
@@ -60,7 +65,7 @@ export function DebouncedUserSearch({
     window.addEventListener("scrollend", showNotification, { once: true });
     window.scrollTo({ top: 0, behavior: "smooth" });
 
-    // Fallback untuk browser yang belum mendukung event scrollend.
+    // Fallback jika browser tidak mendukung scrollend.
     fallbackTimeout = window.setTimeout(showNotification, 3000);
 
     return () => {
@@ -69,16 +74,43 @@ export function DebouncedUserSearch({
       }
       window.removeEventListener("scrollend", showNotification);
     };
-  }, [deleted, pathname, router]);
+  }, [created, updated, deleted, pathname, router]);
 
-  // Notifikasi hilang otomatis setelah 3 detik.
+  // Notifikasi menghilang otomatis setelah 3 detik.
   useEffect(() => {
-    if (!deleteSuccess) return;
+    if (!successMessage) return;
 
-    const timeout = window.setTimeout(() => setDeleteSuccess(""), 3000);
+    const timeout = window.setTimeout(() => setSuccessMessage(""), 3000);
+
     return () => window.clearTimeout(timeout);
-  }, [deleteSuccess]);
+  }, [successMessage]);
 
+  if (!successMessage) return null;
+
+  return (
+    <div
+      role="status"
+      className="w-full rounded-xl border border-[#D9EAB5] bg-[#F1FFCC] px-4 py-3 text-sm font-medium text-[#1f1e30]"
+    >
+      {successMessage}
+    </div>
+  );
+}
+
+export function DebouncedUserSearch({
+  initialSearch,
+}: {
+  initialSearch: string;
+}) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [searchInput, setSearchInput] = useState(initialSearch);
+
+  useEffect(() => {
+    setSearchInput(initialSearch);
+  }, [initialSearch]);
+
+  // Pencarian pengguna.
   useEffect(() => {
     const keyword = searchInput.trim();
     if (keyword === initialSearch.trim()) return;
@@ -86,7 +118,9 @@ export function DebouncedUserSearch({
     const timeout = window.setTimeout(() => {
       const params = new URLSearchParams();
       if (keyword) params.set("q", keyword);
+
       const query = params.toString();
+
       router.replace(query ? `${pathname}?${query}` : pathname, {
         scroll: false,
       });
@@ -97,15 +131,6 @@ export function DebouncedUserSearch({
 
   return (
     <div className="w-full">
-      {deleteSuccess && (
-        <div
-          role="status"
-          className="mb-5 rounded-xl border border-[#D9EAB5] bg-[#F1FFCC] px-4 py-3 text-sm font-medium text-[#1f1e30]"
-        >
-          <span>{deleteSuccess}</span>
-        </div>
-      )}
-
       <div className="group flex w-full items-center gap-2 rounded-xl border border-[#EEEEEE] bg-white px-4 py-3 shadow-[0_2px_10px_rgba(31,30,48,0.04)] transition-colors focus-within:border-[#1f1e30] md:max-w-sm">
         <svg
           width="19"
@@ -201,22 +226,26 @@ export default function DeleteUserButton({
             className="w-full max-w-sm rounded-2xl border border-[#EEEEEE] bg-white p-6 shadow-xl"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f1ffcc] text-[#1f1e30]">
-              <svg
-                className="h-7 w-7"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#fce2d3] text-[#1f1e30]">
+              <span
+                className="material-symbols-outlined"
                 aria-hidden="true"
+                style={{
+                  fontSize: "28px",
+                  fontWeight: 400,
+                  fontStyle: "normal",
+                  lineHeight: 1,
+                  letterSpacing: "normal",
+                  textTransform: "none",
+                  whiteSpace: "nowrap",
+                  wordWrap: "normal",
+                  direction: "ltr",
+                  fontFeatureSettings: '"liga"',
+                  WebkitFontSmoothing: "antialiased",
+                }}
               >
-                <path d="M3 6h18" />
-                <path d="M8 6V4h8v2" />
-                <path d="m19 6-1 14H6L5 6" />
-                <path d="M10 11v5M14 11v5" />
-              </svg>
+                delete
+              </span>
             </div>
 
             <h2
@@ -240,12 +269,13 @@ export default function DeleteUserButton({
               >
                 Batal
               </button>
+
               <button
                 type="submit"
                 disabled={isPending}
-                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-5 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-5 py-1.5 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
               >
-                {isPending ? "Menghapus..." : "Ya, Hapus"}
+                {isPending ? "Menghapus..." : "Hapus"}
               </button>
             </div>
           </div>

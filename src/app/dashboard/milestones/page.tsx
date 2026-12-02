@@ -63,16 +63,15 @@ export default async function MilestonesPage({
   // Hilangkan karakter yang dapat mengganggu sintaks filter PostgREST.
   const keyword = search.replace(/[,%()\\]/g, "").trim();
 
-  // Ambil seluruh milestone untuk menjaga perhitungan progres,
-  // deadline, jumlah milestone, dan urutan ikon proyek tetap akurat.
+  // Ambil seluruh milestone untuk menjaga perhitungan progres, deadline,
+  // jumlah milestone, dan urutan ikon proyek tetap akurat.
   const allMilestonesQuery = supabase
     .from("milestones")
     .select(milestoneSelect)
     .eq("projects.is_archived", false)
     .order("due_date", { ascending: true });
 
-  // Jika ada pencarian, cari ID proyek yang nama proyeknya cocok.
-  // Query ini tetap mengikuti RLS Supabase yang berlaku.
+  // Saat mencari, cari juga proyek berdasarkan nama proyek.
   const matchingProjectsQuery = keyword
     ? supabase
         .from("projects")
@@ -90,7 +89,6 @@ export default async function MilestonesPage({
   const allMilestones = (allResult.data ?? []) as unknown as MilestoneRow[];
   let filteredMilestones = allMilestones;
 
-  // Pencarian dilakukan di Supabase, bukan dengan Array.filter() di server.
   // Hasil mencakup milestone yang namanya cocok atau seluruh milestone
   // dari proyek yang nama proyeknya cocok.
   if (keyword && !error) {
@@ -118,8 +116,7 @@ export default async function MilestonesPage({
     if (searchResult.error) {
       error = searchResult.error;
     } else {
-      filteredMilestones = (searchResult.data ??
-        []) as unknown as MilestoneRow[];
+      filteredMilestones = (searchResult.data ?? []) as unknown as MilestoneRow[];
     }
   }
 

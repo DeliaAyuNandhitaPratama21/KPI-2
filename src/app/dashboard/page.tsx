@@ -575,7 +575,7 @@ export default async function DashboardPage() {
       value: tasks.filter(
         (task) => getTaskStatusGroup(task.status) === "pending",
       ).length,
-      color: "#D6D3D1",
+      color: "#B8B5C0",
     },
   ];
 
@@ -996,9 +996,7 @@ export default async function DashboardPage() {
                     className="relative z-10 flex h-full min-w-0 flex-1 flex-col items-center justify-end"
                   >
                     <div
-                      className={`dashboard-monthly-bar w-[12px] rounded-t-md ${
-                        isCurrentMonth ? "bg-[#B7FE1A]" : "bg-[#1f1e30]"
-                      }`}
+                      className="dashboard-monthly-bar w-[12px] rounded-t-md bg-[#B7FE1A]"
                       style={
                         {
                           height: `${barHeight}px`,
@@ -1255,7 +1253,7 @@ export default async function DashboardPage() {
 
       {/* AKTIVITAS TERBARU: hanya untuk Admin dan Project Manager */}
       {!isStaff && (
-        <section className="mt-5 flex min-w-0 flex-col rounded-2xl border border-[#EEEEEE] bg-white p-5 shadow-[0_2px_10px_rgba(31,30,48,0.04)] sm:p-6">
+        <section className="mt-5 flex min-h-[320px] min-w-0 flex-col rounded-2xl border border-[#EEEEEE] bg-white p-5 shadow-[0_2px_10px_rgba(31,30,48,0.04)] sm:p-6">
           {/* HEADER */}
           <div className="mb-4 flex min-h-[52px] items-start justify-between gap-3">
             <div className="min-w-0">

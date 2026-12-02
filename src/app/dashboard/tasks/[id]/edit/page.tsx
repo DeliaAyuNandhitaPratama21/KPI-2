@@ -148,6 +148,18 @@ export default function EditTaskPage() {
   const [deadline, setDeadline] = useState("");
   const [clientVisible, setClientVisible] = useState(false);
 
+  const [initialValues, setInitialValues] = useState<{
+    projectId: string;
+    milestoneId: string;
+    title: string;
+    description: string;
+    assignedTo: string;
+    priority: string;
+    status: string;
+    deadline: string;
+    clientVisible: boolean;
+  } | null>(null);
+
   const [isStaff, setIsStaff] = useState(false);
   const [userRole, setUserRole] = useState("");
   const [currentUserId, setCurrentUserId] = useState("");
@@ -307,6 +319,17 @@ export default function EditTaskPage() {
         setStatus(task.status || "Pending");
         setDeadline(task.deadline || "");
         setClientVisible(task.client_visible ?? false);
+        setInitialValues({
+          projectId: task.project_id,
+          milestoneId: task.milestone_id || "",
+          title: task.title || "",
+          description: task.description || "",
+          assignedTo: task.assigned_to || "",
+          priority: task.priority || "Medium",
+          status: task.status || "Pending",
+          deadline: task.deadline || "",
+          clientVisible: task.client_visible ?? false,
+        });
       } catch (loadError) {
         console.error("Load task error:", loadError);
 
@@ -387,6 +410,20 @@ export default function EditTaskPage() {
     };
   }, [projectId, supabase, isStaff]);
 
+  const hasChanges = initialValues
+    ? isStaff
+      ? status !== initialValues.status
+      : projectId !== initialValues.projectId ||
+        milestoneId !== initialValues.milestoneId ||
+        title !== initialValues.title ||
+        description !== initialValues.description ||
+        assignedTo !== initialValues.assignedTo ||
+        priority !== initialValues.priority ||
+        status !== initialValues.status ||
+        deadline !== initialValues.deadline ||
+        clientVisible !== initialValues.clientVisible
+    : false;
+
   // GANTI PROYEK
   function handleProjectChange(newProjectId: string) {
     setProjectId(newProjectId);
@@ -423,7 +460,8 @@ export default function EditTaskPage() {
         milestoneId &&
         !milestones.some(
           (milestone) =>
-            milestone.id === milestoneId && milestone.project_id === projectId,
+            Number(milestone.id) === Number(milestoneId) &&
+            Number(milestone.project_id) === Number(projectId),
         )
       ) {
         setError("Tahapan yang dipilih tidak sesuai dengan proyek.");
@@ -862,17 +900,10 @@ export default function EditTaskPage() {
 
           <button
             type="submit"
-            disabled={saving || (!isStaff && loadingMilestones)}
+            disabled={saving || !hasChanges || (!isStaff && loadingMilestones)}
             className={TEXT.primaryButton}
           >
-            {saving ? (
-              <>
-                <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#1f1e30]/30 border-t-[#1f1e30]" />
-                Menyimpan...
-              </>
-            ) : (
-              "Simpan"
-            )}
+            {saving ? "Menyimpan..." : "Simpan"}
           </button>
         </div>
       </form>

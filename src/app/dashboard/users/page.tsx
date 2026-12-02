@@ -1,3 +1,4 @@
+
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -5,7 +6,10 @@ import Link from "next/link";
 
 import { createClient } from "../../../lib/supabase/server";
 import { requireRole } from "../../auth/role-guard";
-import DeleteUserButton, { DebouncedUserSearch } from "./delete-user-button";
+import DeleteUserButton, {
+  DebouncedUserSearch,
+  UsersSuccessNotification,
+} from "./delete-user-button";
 
 type User = {
   id: string;
@@ -19,6 +23,7 @@ type User = {
 type SearchParams = {
   q?: string;
   created?: string;
+  updated?: string;
   deleted?: string;
   error?: string;
 };
@@ -110,10 +115,8 @@ export default async function UsersPage({
 
   const currentUserId = authData.claims.sub;
 
-  let usersQuery = supabase
-    .from("users")
-    .select(
-      `
+  let usersQuery = supabase.from("users").select(
+    `
       id,
       name,
       email,
@@ -121,7 +124,7 @@ export default async function UsersPage({
       created_at,
       updated_at
     `,
-    );
+  );
 
   // Pencarian dilakukan langsung di Supabase agar data yang diambil lebih sedikit.
   if (keyword) {
@@ -133,9 +136,9 @@ export default async function UsersPage({
 
     // Padanan nama hak akses dalam Bahasa Indonesia.
     const roleAliases = [
-      { label: "administrator", role: 'Admin' },
-      { label: "manajer proyek", role: 'Project Manager' },
-      { label: "staf", role: 'Staff' },
+      { label: "admin", role: "Admin" },
+      { label: "project manager", role: "Project Manager" },
+      { label: "staff", role: "Staff" },
     ];
 
     const matchingRoles = roleAliases
@@ -143,7 +146,9 @@ export default async function UsersPage({
       .map(({ role }) => role);
 
     matchingRoles.forEach((role) => {
-      conditions.push(`role.eq.${role === "Project Manager" ? '"Project Manager"' : role}`);
+      conditions.push(
+        `role.eq.${role === "Project Manager" ? '"Project Manager"' : role}`,
+      );
     });
 
     usersQuery = usersQuery.or(conditions.join(","));
@@ -168,7 +173,7 @@ export default async function UsersPage({
   const formatDate = (date: string) => {
     return new Date(date).toLocaleDateString("id-ID", {
       day: "2-digit",
-      month: "long",
+      month: "short",
       year: "numeric",
     });
   };
@@ -180,7 +185,7 @@ export default async function UsersPage({
       case "Project Manager":
         return "bg-[#DCE8F2]";
       case "Staff":
-        return "bg-[#f1ffcc]";
+        return "bg-[#E8F5C8]";
       default:
         return "bg-[#F5F5F4]";
     }
@@ -189,11 +194,11 @@ export default async function UsersPage({
   const getRoleLabel = (role: string | null) => {
     switch (role) {
       case "Admin":
-        return "Administrator";
+        return "Admin";
       case "Project Manager":
-        return "Manajer Proyek";
+        return "Project Manager";
       case "Staff":
-        return "Staf";
+        return "Staff";
       default:
         return "Tidak diketahui";
     }
@@ -202,31 +207,41 @@ export default async function UsersPage({
   return (
     <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
       {/* HEADER */}
-      <div className="mb-8 mt-2 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        {/* SEARCH */}
-        <DebouncedUserSearch initialSearch={params.q || ""} deleted={params.deleted === "1"} />
+      <div className="mb-8 mt-2 flex flex-col gap-4">
+        {/* NOTIFIKASI SUKSES */}
+        <UsersSuccessNotification
+          created={params.created === "1"}
+          updated={params.updated === "1"}
+          deleted={params.deleted === "1"}
+        />
 
-        {/* TOMBOL TAMBAH */}
-        <Link
-          href="/dashboard/users/new"
-          className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-4 text-sm font-[500] text-[#1f1e30] transition-colors hover:bg-[#a8ed12] sm:w-[130px]"
-        >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
+        {/* SEARCH DAN TOMBOL TAMBAH */}
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          {/* SEARCH */}
+          <DebouncedUserSearch initialSearch={params.q || ""} />
+
+          {/* TOMBOL TAMBAH */}
+          <Link
+            href="/dashboard/users/new"
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-4 text-sm font-[500] text-[#1f1e30] transition-colors hover:bg-[#a8ed12] sm:w-[130px]"
           >
-            <path d="M12 5v14" />
-            <path d="M5 12h14" />
-          </svg>
-          Tambah
-        </Link>
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 5v14" />
+              <path d="M5 12h14" />
+            </svg>
+            Tambah
+          </Link>
+        </div>
       </div>
 
       {/* DAFTAR PENGGUNA */}
@@ -242,16 +257,6 @@ export default async function UsersPage({
           </p>
         </div>
 
-        {/* NOTIFIKASI BERHASIL DITAMBAHKAN */}
-        {params.created === "1" && (
-          <div
-            role="status"
-            className="mx-5 mt-5 rounded-xl border border-[#B7FE1A]/40 bg-[#f1ffcc] px-5 py-4 text-sm text-[#3F6212] sm:mx-6"
-          >
-            Pengguna berhasil ditambahkan.
-          </div>
-        )}
-
         {/* NOTIFIKASI GAGAL */}
         {params.error && (
           <div
@@ -265,17 +270,15 @@ export default async function UsersPage({
         {/* TABEL PENGGUNA */}
         {filteredUsers.length > 0 ? (
           <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#D6D3D1] scrollbar-track-transparent hover:scrollbar-thumb-[#A8A8A8]">
-            <table className="w-full min-w-[1000px]">
+            <table className="w-full table-auto border-collapse min-w-[1000px]">
               <thead>
                 <tr className="border-b border-[#EEEEEE] bg-[#fafaf9] text-left text-xs font-semibold uppercase tracking-wide text-[#777777]">
-                  <th className="px-6 py-4">Pengguna</th>
-                  <th className="whitespace-nowrap px-6 py-4">Alamat Email</th>
-                  <th className="px-6 py-4">Hak Akses</th>
-                  <th className="px-6 py-4">Tanggal Dibuat</th>
-                  <th className="whitespace-nowrap px-6 py-4">
-                    Terakhir Diperbarui
-                  </th>
-                  <th className="px-6 py-4 text-center">Tindakan</th>
+                  <th className="px-7 py-4">Pengguna</th>
+                  <th className="whitespace-nowrap px-7 py-4">Email</th>
+                  <th className="px-7 py-4">Hak Akses</th>
+                  <th className="px-7 py-4">Dibuat</th>
+                  <th className="whitespace-nowrap px-7 py-4">Diperbarui</th>
+                  <th className="px-7 py-4 text-center">Tindakan</th>
                 </tr>
               </thead>
 
@@ -289,7 +292,7 @@ export default async function UsersPage({
                       className="border-b border-[#EEEEEE] last:border-b-0"
                     >
                       {/* PENGGUNA */}
-                      <td className="max-w-[280px] px-6 py-4">
+                      <td className="max-w-[280px] px-7 py-4">
                         <div className="flex items-center gap-3">
                           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1f1e30]">
                             <span className="font-semibold text-[#B7FE1A]">
@@ -304,7 +307,7 @@ export default async function UsersPage({
                               </p>
 
                               {isCurrentUser && (
-                                <span className="inline-flex shrink-0 rounded-full bg-[#f1ffcc] px-2 py-1 text-[10px] font-medium text-[#1f1e30]">
+                                <span className="inline-flex shrink-0 rounded-full bg-[#E8F5C8] px-2 py-1 text-[10px] font-medium text-[#1f1e30]">
                                   Anda
                                 </span>
                               )}
@@ -314,12 +317,12 @@ export default async function UsersPage({
                       </td>
 
                       {/* EMAIL */}
-                      <td className="whitespace-nowrap px-6 py-4 text-sm text-[#555563]">
+                      <td className="whitespace-nowrap px-7 py-4 text-sm text-[#555563]">
                         {user.email || "-"}
                       </td>
 
                       {/* HAK AKSES */}
-                      <td className="px-6 py-4">
+                      <td className="px-7 py-4">
                         <span
                           className={`inline-flex items-center justify-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium leading-4 text-[#1f1e30] ${getRoleStyle(user.role)}`}
                         >
@@ -328,19 +331,23 @@ export default async function UsersPage({
                       </td>
 
                       {/* TANGGAL DIBUAT */}
-                      <td className="whitespace-nowrap px-6 py-4 text-sm text-[#555563]">
-                        {formatDate(user.created_at)}
+                      <td className="whitespace-nowrap px-7 py-4">
+                        <span className="text-xs text-[#555563]">
+                          {formatDate(user.created_at)}
+                        </span>
                       </td>
 
                       {/* TERAKHIR DIPERBARUI */}
-                      <td className="whitespace-nowrap px-6 py-4 text-sm text-[#555563]">
-                        {user.updated_at ? formatDate(user.updated_at) : "-"}
+                      <td className="whitespace-nowrap px-7 py-4">
+                        <span className="text-xs text-[#555563]">
+                          {user.updated_at ? formatDate(user.updated_at) : "-"}
+                        </span>
                       </td>
 
                       {/* TINDAKAN */}
-                      <td className="whitespace-nowrap px-6 py-4 text-left">
+                      <td className="whitespace-nowrap px-7 py-4 text-left">
                         {isCurrentUser ? (
-                          <span className="inline-block text-sm text-[#999999]">
+                          <span className="inline-block text-xs text-[#555563]">
                             Pengguna saat ini
                           </span>
                         ) : (
@@ -368,7 +375,7 @@ export default async function UsersPage({
           </div>
         ) : (
           /* EMPTY STATE */
-          <div className="px-5 py-13 text-center">
+          <div className="flex min-h-[254px] flex-col items-center justify-center px-5 py-13 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#f1ffcc]">
               <UserListIcon />
             </div>
@@ -383,14 +390,7 @@ export default async function UsersPage({
                 : "Belum ada pengguna yang terdaftar untuk ditampilkan."}
             </p>
 
-            {search ? (
-              <Link
-                href="/dashboard/users"
-                className="mt-5 inline-flex justify-center whitespace-nowrap text-sm font-medium text-[#65A30D] transition-colors hover:text-[#4D7C0F]"
-              >
-                Reset Pencarian
-              </Link>
-            ) : (
+            {!search && (
               <Link
                 href="/dashboard/users/new"
                 className="mt-5 inline-flex justify-center whitespace-nowrap text-sm font-medium text-[#65A30D] transition-colors hover:text-[#4D7C0F]"

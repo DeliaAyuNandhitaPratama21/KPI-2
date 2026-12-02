@@ -154,7 +154,7 @@ export default function NewClientPage() {
       <form onSubmit={handleSubmit} className={formClass}>
         <div className={fieldClass}>
           <label htmlFor="companyName" className={TEXT.label}>
-            Nama Perusahaan <span className="text-red-500">*</span>
+            Nama Klien <span className="text-red-500">*</span>
           </label>
 
           <input
@@ -162,7 +162,7 @@ export default function NewClientPage() {
             type="text"
             value={companyName}
             onChange={(e) => setCompanyName(e.target.value)}
-            placeholder="Masukkan nama perusahaan"
+            placeholder="Masukkan nama klien"
             className={TEXT.input}
             disabled={saving}
             maxLength={200}

@@ -1,10 +1,173 @@
-
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "../../../lib/supabase/client";
+
+// Toggle visibilitas proyek pada tabel daftar proyek.
+export function ProjectVisibilityToggle({
+  projectId,
+  initialVisibility,
+  canManage,
+}: {
+  projectId: number | string;
+  initialVisibility: boolean;
+  canManage: boolean;
+}) {
+  const [visibility, setVisibility] = useState(initialVisibility);
+  const [saving, setSaving] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
+  useEffect(() => {
+    setVisibility(initialVisibility);
+  }, [initialVisibility]);
+
+  async function handleToggle() {
+    if (!canManage || saving) return;
+    setConfirmOpen(true);
+  }
+
+  async function confirmToggle() {
+    if (!canManage || saving) return;
+
+    const nextVisibility = !visibility;
+    setSaving(true);
+
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase
+        .from("projects")
+        .update({
+          public_visibility: nextVisibility,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", projectId)
+        .select("id")
+        .maybeSingle();
+
+      if (error || !data) {
+        console.error("Gagal mengubah visibilitas proyek:", error);
+        return;
+      }
+
+      setVisibility(nextVisibility);
+      setConfirmOpen(false);
+      window.dispatchEvent(
+        new CustomEvent("project-action-success", {
+          detail: {
+            message: `Visibilitas proyek berhasil diubah menjadi ${nextVisibility ? "Klien" : "Internal"}.`,
+          },
+        }),
+      );
+    } catch (error) {
+      console.error("Gagal mengubah visibilitas proyek:", error);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-2">
+      {canManage ? (
+        <>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={visibility}
+            aria-label="Visibilitas proyek ke klien"
+            onClick={handleToggle}
+            disabled={saving}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed ${
+              visibility ? "bg-[#B7FE1A]" : "bg-[#D4D4D4]"
+            } ${saving ? "opacity-60" : ""}`}
+          >
+            <span
+              className={`inline-block size-5 rounded-full bg-white shadow-sm transition-transform ${
+                visibility ? "translate-x-5" : "translate-x-0.5"
+              }`}
+            />
+          </button>
+          <span className="text-xs font-medium text-[#555563]">
+            {visibility ? "Klien" : "Internal"}
+          </span>
+        </>
+      ) : (
+        <span
+          className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium ${
+            visibility
+              ? "bg-[#E8F5C8] text-[#1f1e30]"
+              : "bg-[#F5F5F4] text-[#777777]"
+          }`}
+        >
+          {visibility ? "Klien" : "Internal"}
+        </span>
+      )}
+      {confirmOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 px-4 py-6 backdrop-blur-sm"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !saving) setConfirmOpen(false);
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="project-visibility-title"
+            aria-describedby="project-visibility-description"
+            className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f1ffcc] text-[#1f1e30]">
+              <span className="material-symbols-outlined text-[30px]">
+                {visibility ? "visibility_off" : "visibility"}
+              </span>
+            </div>
+            <div className="mt-5 text-center">
+              <h2
+                id="project-visibility-title"
+                className="text-lg font-semibold text-[#1f1e30]"
+              >
+                {visibility
+                  ? "Sembunyikan Proyek?"
+                  : "Tampilkan Proyek kepada Klien?"}
+              </h2>
+              <p
+                id="project-visibility-description"
+                className="mx-auto mt-3 w-full max-w-[300px] text-center text-sm leading-6 text-[#777777] [text-wrap:balance]"
+              >
+                {visibility
+                  ? "Proyek tidak akan terlihat pada halaman proyek publik klien."
+                  : "Klien dapat melihat proyek ini melalui halaman proyek publik."}
+              </p>
+            </div>
+            <div className="mt-7 flex flex-col-reverse gap-3 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(false)}
+                disabled={saving}
+                className="inline-flex h-11 flex-1 items-center justify-center rounded-xl bg-[#1f1e30] px-4 text-sm font-medium text-white transition-colors hover:bg-[#333247] disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={confirmToggle}
+                disabled={saving}
+                className="inline-flex h-11 flex-1 items-center justify-center rounded-xl bg-[#B7FE1A] px-4 text-sm font-semibold text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:opacity-60"
+              >
+                {saving
+                  ? "Menyimpan..."
+                  : visibility
+                    ? "Sembunyikan"
+                    : "Tampilkan"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 type ProjectsSearchProps = {
   search: string;
@@ -35,9 +198,7 @@ export function ProjectsSearch({ search }: ProjectsSearchProps) {
       }
 
       const queryString = params.toString();
-      const url = queryString
-        ? `${pathname}?${queryString}`
-        : pathname;
+      const url = queryString ? `${pathname}?${queryString}` : pathname;
 
       router.replace(url, { scroll: false });
     }, 500);
@@ -164,12 +325,24 @@ export function ProjectDeleteNotification({
       });
     }
 
-    window.addEventListener("project-action-success", handleProjectActionSuccess);
-    window.addEventListener("project-delete-success", handleProjectActionSuccess);
+    window.addEventListener(
+      "project-action-success",
+      handleProjectActionSuccess,
+    );
+    window.addEventListener(
+      "project-delete-success",
+      handleProjectActionSuccess,
+    );
 
     return () => {
-      window.removeEventListener("project-action-success", handleProjectActionSuccess);
-      window.removeEventListener("project-delete-success", handleProjectActionSuccess);
+      window.removeEventListener(
+        "project-action-success",
+        handleProjectActionSuccess,
+      );
+      window.removeEventListener(
+        "project-delete-success",
+        handleProjectActionSuccess,
+      );
     };
   }, [router]);
 
@@ -423,40 +596,51 @@ export default function ProjectActions({
             className="w-full max-w-sm rounded-2xl border border-[#EEEEEE] bg-white p-6 shadow-[0_20px_60px_rgba(0,0,0,0.18)]"
           >
             {/* IKON */}
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F1FFCC]">
+            <div
+              className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl ${
+                isArchive ? "bg-[#F1FFCC]" : "bg-[#fce2d3]"
+              }`}
+            >
               {isArchive ? (
-                <svg
-                  width="27"
-                  height="27"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#1f1e30"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                <span
+                  className="material-symbols-outlined"
                   aria-hidden="true"
+                  style={{
+                    fontSize: "28px",
+                    fontWeight: 400,
+                    fontStyle: "normal",
+                    lineHeight: 1,
+                    letterSpacing: "normal",
+                    textTransform: "none",
+                    whiteSpace: "nowrap",
+                    wordWrap: "normal",
+                    direction: "ltr",
+                    fontFeatureSettings: '"liga"',
+                    WebkitFontSmoothing: "antialiased",
+                  }}
                 >
-                  <rect x="3" y="4" width="18" height="4" rx="1" />
-                  <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8" />
-                  <path d="M10 12h4" />
-                </svg>
+                  archive
+                </span>
               ) : (
-                <svg
-                  width="27"
-                  height="27"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#1f1e30"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                <span
+                  className="material-symbols-outlined"
                   aria-hidden="true"
+                  style={{
+                    fontSize: "28px",
+                    fontWeight: 400,
+                    fontStyle: "normal",
+                    lineHeight: 1,
+                    letterSpacing: "normal",
+                    textTransform: "none",
+                    whiteSpace: "nowrap",
+                    wordWrap: "normal",
+                    direction: "ltr",
+                    fontFeatureSettings: '"liga"',
+                    WebkitFontSmoothing: "antialiased",
+                  }}
                 >
-                  <path d="M3 6h18" />
-                  <path d="M8 6V4h8v2" />
-                  <path d="m19 6-1 14H6L5 6" />
-                  <path d="M10 11v5M14 11v5" />
-                </svg>
+                  delete
+                </span>
               )}
             </div>
 
@@ -479,8 +663,8 @@ export default function ProjectActions({
                     <span className="font-semibold text-[#1f1e30]">
                       {projectName}
                     </span>
-                    ? Proyek akan dipindahkan ke Arsip Proyek dan seluruh datanya
-                    tetap tersimpan.
+                    ? Proyek akan dipindahkan ke Arsip Proyek dan seluruh
+                    datanya tetap tersimpan.
                   </>
                 ) : (
                   <>
@@ -488,7 +672,8 @@ export default function ProjectActions({
                     <span className="font-semibold text-[#1f1e30]">
                       {projectName}
                     </span>
-                    ? Proyek yang dihapus tidak dapat dipulihkan, tetapi data klien tetap aman.
+                    ? Proyek yang dihapus tidak dapat dipulihkan, tetapi data
+                    klien tetap aman.
                   </>
                 )}
               </p>
@@ -529,8 +714,8 @@ export default function ProjectActions({
                     ? "Mengarsipkan..."
                     : "Menghapus..."
                   : isArchive
-                    ? "Ya, Arsipkan"
-                    : "Ya, Hapus"}
+                    ? "Arsipkan"
+                    : "Hapus"}
               </button>
             </div>
           </div>

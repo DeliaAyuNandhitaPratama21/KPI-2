@@ -54,6 +54,8 @@ const fieldClass = "flex flex-col gap-2";
 const formClass =
   "flex max-w-5xl flex-col gap-6 rounded-2xl border border-[#EEEEEE] bg-white p-5 shadow-[0_2px_10px_rgba(31,30,48,0.04)] sm:p-8";
 
+const dateInputClass = `${TEXT.input} !pr-4 cursor-pointer [color-scheme:light] [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-100 [&::-webkit-calendar-picker-indicator]:brightness-0`;
+
 function BackLink() {
   return (
     <div className="mb-6">
@@ -124,6 +126,7 @@ export default function EditProjectPage() {
 
   const [userRole, setUserRole] = useState("");
   const [currentUserId, setCurrentUserId] = useState("");
+  const [currentUserName, setCurrentUserName] = useState("");
 
   const [clients, setClients] = useState<Client[]>([]);
   const [projectManagers, setProjectManagers] = useState<User[]>([]);
@@ -142,6 +145,18 @@ export default function EditProjectPage() {
 
   const [publicToken, setPublicToken] = useState("");
   const [publicVisibility, setPublicVisibility] = useState(true);
+  const [initialValues, setInitialValues] = useState<{
+    clientId: string;
+    projectName: string;
+    projectType: string;
+    description: string;
+    picId: string;
+    selectedStaffIds: string[];
+    startDate: string;
+    deadline: string;
+    statusId: string;
+    publicVisibility: boolean;
+  } | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -195,13 +210,13 @@ export default function EditProjectPage() {
           managersResult,
           staffResult,
           statusesResult,
-          membersResult,
         ] = await Promise.all([
           supabase.from("projects").select("*").eq("id", projectId).single(),
 
           supabase
             .from("clients")
-            .select("id, company_name, status")
+            .select("id, company_name")
+            .eq("status", "Active")
             .order("company_name"),
 
           supabase
@@ -220,12 +235,12 @@ export default function EditProjectPage() {
             .from("project_statuses")
             .select("id, name")
             .order("sort_order"),
-
-          supabase
-            .from("project_members")
-            .select("user_id")
-            .eq("project_id", projectId),
         ]);
+
+        const membersResult = await supabase
+          .from("project_members")
+          .select("user_id")
+          .eq("project_id", projectId);
 
         if (cancelled) return;
 
@@ -246,21 +261,11 @@ export default function EditProjectPage() {
 
         setUserRole(role);
         setCurrentUserId(user.id);
+        setCurrentUserName(profile.name || "");
 
-        // Tampilkan semua klien aktif dan tetap sertakan klien yang
-        // sedang digunakan proyek meskipun statusnya sudah tidak aktif.
-        setClients(
-          (clientsResult.data || []).filter(
-            (client) =>
-              client.status === "Active" || client.id === project.client_id,
-          ),
-        );
+        setClients(clientsResult.data || []);
         setProjectManagers(managersResult.data || []);
         setStaffUsers(staffResult.data || []);
-        console.log("HASIL QUERY STAFF:", staffResult.data);
-        console.log("ERROR QUERY STAFF:", staffResult.error);
-        console.log("HASIL QUERY MEMBERS:", membersResult.data);
-        console.log("ERROR QUERY MEMBERS:", membersResult.error);
         setStatuses(statusesResult.data || []);
 
         setClientId(String(project.client_id || ""));
@@ -268,22 +273,28 @@ export default function EditProjectPage() {
         setProjectType(project.project_type || "");
         setDescription(project.description || "");
         setPicId(project.pic_id || "");
-        const existingMemberIds = (membersResult.data || []).map(
-          (member) => member.user_id,
-        );
-        // Fallback untuk proyek lama yang belum memiliki data anggota.
         setSelectedStaffIds(
-          existingMemberIds.length > 0
-            ? existingMemberIds
-            : project.pic
-              ? [project.pic]
-              : [],
+          (membersResult.data || []).map((member) => member.user_id),
         );
         setStartDate(project.start_date || "");
         setDeadline(project.deadline || "");
         setStatusId(project.status_id == null ? "" : String(project.status_id));
         setPublicToken(project.public_token || "");
         setPublicVisibility(project.public_visibility ?? true);
+        setInitialValues({
+          clientId: String(project.client_id || ""),
+          projectName: project.project_name || "",
+          projectType: project.project_type || "",
+          description: project.description || "",
+          picId: project.pic_id || "",
+          selectedStaffIds: (membersResult.data || [])
+            .map((member) => member.user_id)
+            .sort(),
+          startDate: project.start_date || "",
+          deadline: project.deadline || "",
+          statusId: project.status_id == null ? "" : String(project.status_id),
+          publicVisibility: project.public_visibility ?? true,
+        });
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -306,6 +317,21 @@ export default function EditProjectPage() {
       cancelled = true;
     };
   }, [projectId, router, supabase]);
+
+  const hasChanges =
+    initialValues !== null &&
+    (clientId !== initialValues.clientId ||
+      projectName !== initialValues.projectName ||
+      projectType !== initialValues.projectType ||
+      description !== initialValues.description ||
+      (userRole === "Admin" && picId !== initialValues.picId) ||
+      (userRole === "Project Manager" &&
+        JSON.stringify([...selectedStaffIds].sort()) !==
+          JSON.stringify(initialValues.selectedStaffIds)) ||
+      startDate !== initialValues.startDate ||
+      deadline !== initialValues.deadline ||
+      statusId !== initialValues.statusId ||
+      publicVisibility !== initialValues.publicVisibility);
 
   // UPDATE PROJECT
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
@@ -344,6 +370,7 @@ export default function EditProjectPage() {
       }
 
       if (
+        userRole === "Project Manager" &&
         selectedStaffIds.some(
           (id) => !staffUsers.some((staff) => staff.id === id),
         )
@@ -362,8 +389,10 @@ export default function EditProjectPage() {
           // PM penanggung jawab proyek
           pic_id: finalPicId,
 
-          // Staff pertama yang dipilih menjadi PIC Staff utama.
-          pic: selectedStaffIds[0] || null,
+          // Staff PIC hanya dikelola oleh PM; Admin mempertahankan nilai yang ada.
+          ...(userRole === "Project Manager"
+            ? { pic: selectedStaffIds[0] || null }
+            : {}),
 
           start_date: startDate || null,
           deadline: deadline || null,
@@ -383,34 +412,25 @@ export default function EditProjectPage() {
         );
       }
 
-      // Sinkronkan anggota Staff proyek dengan pilihan terbaru.
-      const { error: deleteMembersError } = await supabase
-        .from("project_members")
-        .delete()
-        .eq("project_id", projectId);
-
-      if (deleteMembersError) {
-        throw new Error(
-          "Data proyek diperbarui, tetapi anggota Staff gagal diperbarui: " +
-            deleteMembersError.message,
-        );
-      }
-
-      if (selectedStaffIds.length > 0) {
-        const members = selectedStaffIds.map((staffId) => ({
-          project_id: Number(projectId),
-          user_id: staffId,
-        }));
-
-        const { error: insertMembersError } = await supabase
+      if (userRole === "Project Manager") {
+        const { error: deleteMembersError } = await supabase
           .from("project_members")
-          .insert(members);
+          .delete()
+          .eq("project_id", projectId);
 
-        if (insertMembersError) {
-          throw new Error(
-            "Data proyek diperbarui, tetapi anggota Staff gagal disimpan: " +
-              insertMembersError.message,
-          );
+        if (deleteMembersError) throw new Error(deleteMembersError.message);
+
+        if (selectedStaffIds.length > 0) {
+          const members = selectedStaffIds.map((staffId) => ({
+            project_id: projectId,
+            user_id: staffId,
+          }));
+
+          const { error: insertMembersError } = await supabase
+            .from("project_members")
+            .insert(members);
+
+          if (insertMembersError) throw new Error(insertMembersError.message);
         }
       }
 
@@ -532,7 +552,7 @@ export default function EditProjectPage() {
     return (
       <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
         <BackLink />
-        <div className={formClass}>
+        <div className="max-w-4xl rounded-2xl border border-[#EEEEEE] bg-white p-6 shadow-[0_2px_10px_rgba(31,30,48,0.04)]">
           <p className="text-sm text-[#777777]">Memuat data proyek...</p>
         </div>
       </main>
@@ -556,16 +576,17 @@ export default function EditProjectPage() {
         {/* KLIEN */}
         <div className={fieldClass}>
           <label htmlFor="client" className={TEXT.label}>
-            Klien <span className="text-red-500">*</span>
+            Nama Klien <span className="text-red-500">*</span>
           </label>
+
           <CustomSelect
             id="client"
             value={clientId}
             onChange={(e) => setClientId(e.target.value)}
             required
-            disabled={saving}
+            disabled={saving || clients.length === 0}
           >
-            <option value="" disabled>
+            <option value="" disabled hidden>
               Pilih klien
             </option>
             {clients.map((client) => (
@@ -574,6 +595,13 @@ export default function EditProjectPage() {
               </option>
             ))}
           </CustomSelect>
+
+          {clients.length === 0 && (
+            <p className="text-xs leading-5 text-[#999999]">
+              Belum ada klien aktif. Tambahkan atau aktifkan data klien terlebih
+              dahulu.
+            </p>
+          )}
         </div>
 
         {/* NAMA PROYEK */}
@@ -607,11 +635,21 @@ export default function EditProjectPage() {
             <option value="" disabled hidden>
               Pilih jenis proyek
             </option>
-            <option value="Website">Website</option>
-            <option value="Landing Page">Landing Page</option>
-            <option value="E-Commerce">E-Commerce</option>
             <option value="Company Profile">Company Profile</option>
-            <option value="Web Application">Aplikasi Web</option>
+            <option value="E-Commerce">E-Commerce</option>
+            <option value="Landing Page">Landing Page</option>
+            <option value="Portfolio">Portfolio</option>
+            <option value="Blog">Blog</option>
+            <option value="News Portal">News Portal</option>
+            <option value="Education">Education</option>
+            <option value="Marketplace">Marketplace</option>
+            <option value="Booking">Booking</option>
+            <option value="Foundation">Foundation</option>
+            <option value="Organization">Organization</option>
+            <option value="Membership">Membership</option>
+            <option value="Personal">Personal</option>
+            <option value="Event">Event</option>
+            <option value="Custom Website">Custom Website</option>
           </CustomSelect>
         </div>
 
@@ -631,13 +669,12 @@ export default function EditProjectPage() {
           />
         </div>
 
-        {/* PROJECT MANAGER */}
+        {/* PROJECT MANAGER - hanya untuk Admin */}
         {userRole === "Admin" && (
           <div className={fieldClass}>
             <label htmlFor="picId" className={TEXT.label}>
               Project Manager <span className="text-red-500">*</span>
             </label>
-
             <CustomSelect
               id="picId"
               value={picId}
@@ -645,59 +682,66 @@ export default function EditProjectPage() {
               required
               disabled={saving}
             >
-              <option value="">Pilih Project Manager</option>
+              <option value="" disabled hidden>
+                Pilih Project Manager
+              </option>
               {projectManagers.map((manager) => (
                 <option key={manager.id} value={manager.id}>
                   {manager.name}
                 </option>
               ))}
             </CustomSelect>
+            <p className="text-xs text-[#999999]">
+              Project Manager yang bertanggung jawab mengelola dan mengawasi
+              pelaksanaan proyek ini.
+            </p>
           </div>
         )}
 
-        {/* ANGGOTA STAFF */}
-        <div className={fieldClass}>
-          <label className={TEXT.label}>Anggota Staff</label>
-          <div className="rounded-xl border border-[#EEEEEE] bg-white p-4">
-            {staffUsers.length === 0 ? (
-              <p className="text-sm text-[#999999]">
-                Belum ada Staff yang tersedia.
-              </p>
-            ) : (
-              <div className="flex flex-col gap-3">
-                {staffUsers.map((staff) => {
-                  const checked = selectedStaffIds.includes(staff.id);
-
-                  return (
-                    <label
-                      key={staff.id}
-                      className="flex cursor-pointer items-center gap-3 text-sm text-[#1f1e30]"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={loading || saving}
-                        onChange={(e) => {
-                          setSelectedStaffIds((current) =>
-                            e.target.checked
-                              ? [...current, staff.id]
-                              : current.filter((id) => id !== staff.id),
-                          );
-                        }}
-                        className="h-4 w-4 accent-[#B7FE1A]"
-                      />
-                      {staff.name}
-                    </label>
-                  );
-                })}
-              </div>
-            )}
+        {/* ANGGOTA STAFF - hanya untuk PM, mengikuti form Tambah Proyek */}
+        {userRole === "Project Manager" && (
+          <div className={fieldClass}>
+            <label className={TEXT.label}>Anggota Staff</label>
+            <div className="rounded-xl border border-[#EEEEEE] bg-white p-4">
+              {staffUsers.length === 0 ? (
+                <p className="text-sm text-[#999999]">
+                  Belum ada Staff yang tersedia.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {staffUsers.map((staff) => {
+                    const checked = selectedStaffIds.includes(staff.id);
+                    return (
+                      <label
+                        key={staff.id}
+                        className="flex cursor-pointer items-center gap-3 text-sm text-[#1f1e30]"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={loading || saving}
+                          onChange={(e) => {
+                            setSelectedStaffIds((current) =>
+                              e.target.checked
+                                ? [...current, staff.id]
+                                : current.filter((id) => id !== staff.id),
+                            );
+                          }}
+                          className="h-4 w-4 accent-[#B7FE1A]"
+                        />
+                        {staff.name}
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <p className="text-xs leading-5 text-[#999999]">
+              Pilih Staff yang akan terlibat dalam proyek dan menerima tugas
+              dari PM.
+            </p>
           </div>
-          <p className="text-xs leading-5 text-[#999999]">
-            Pilih satu atau lebih Staff yang menjadi anggota proyek. Staff
-            pertama yang dipilih menjadi PIC Staff utama.
-          </p>
-        </div>
+        )}
 
         {/* TANGGAL */}
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
@@ -709,10 +753,23 @@ export default function EditProjectPage() {
               id="startDate"
               type="date"
               value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              max={deadline || undefined}
+              onClick={(e) => {
+                if (!saving && "showPicker" in e.currentTarget) {
+                  try {
+                    e.currentTarget.showPicker();
+                  } catch {
+                    // Browser akan menggunakan date picker bawaannya.
+                  }
+                }
+              }}
+              onChange={(e) => {
+                setStartDate(e.target.value);
+                if (deadline && e.target.value && deadline < e.target.value) {
+                  setDeadline("");
+                }
+              }}
               disabled={saving}
-              className={`${TEXT.input} !pr-4 cursor-pointer [color-scheme:light]`}
+              className={dateInputClass}
             />
           </div>
 
@@ -724,15 +781,24 @@ export default function EditProjectPage() {
               id="deadline"
               type="date"
               value={deadline}
-              onChange={(e) => setDeadline(e.target.value)}
               min={startDate || undefined}
+              onClick={(e) => {
+                if (!saving && "showPicker" in e.currentTarget) {
+                  try {
+                    e.currentTarget.showPicker();
+                  } catch {
+                    // Browser akan menggunakan date picker bawaannya.
+                  }
+                }
+              }}
+              onChange={(e) => setDeadline(e.target.value)}
               disabled={saving}
-              className={`${TEXT.input} !pr-4 cursor-pointer [color-scheme:light]`}
+              className={dateInputClass}
             />
           </div>
         </div>
 
-        {/* STATUS */}
+        {/* STATUS PROYEK */}
         <div className={fieldClass}>
           <label htmlFor="status" className={TEXT.label}>
             Status Proyek <span className="text-red-500">*</span>
@@ -742,7 +808,7 @@ export default function EditProjectPage() {
             value={statusId}
             onChange={(e) => setStatusId(e.target.value)}
             required
-            disabled={saving}
+            disabled={saving || statuses.length === 0}
           >
             <option value="" disabled hidden>
               Pilih status proyek
@@ -753,6 +819,9 @@ export default function EditProjectPage() {
               </option>
             ))}
           </CustomSelect>
+          <p className="text-xs leading-5 text-[#999999]">
+            Pilih status yang menggambarkan kondisi proyek saat ini.
+          </p>
         </div>
 
         {/* TAUTAN PEMANTAUAN KLIEN */}
@@ -768,25 +837,28 @@ export default function EditProjectPage() {
           </div>
 
           <div className="space-y-5 p-5 sm:p-6">
-            <label className="flex cursor-pointer items-start gap-3">
+            <div className="flex items-start gap-3 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] p-4">
               <input
                 id="publicVisibility"
                 type="checkbox"
                 checked={publicVisibility}
                 onChange={(e) => setPublicVisibility(e.target.checked)}
                 disabled={saving}
-                className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#B7FE1A]"
+                className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#B7FE1A] disabled:cursor-not-allowed"
               />
               <div>
-                <p className="text-sm font-medium text-[#1f1e30]">
-                  Aktifkan Halaman Publik
-                </p>
-                <p className="mt-1 text-sm leading-5 text-[#777777]">
-                  Klien dapat melihat informasi proyek melalui tautan unik
-                  selama akses publik diaktifkan.
+                <label
+                  htmlFor="publicVisibility"
+                  className="cursor-pointer text-sm font-medium text-[#1f1e30]"
+                >
+                  Tampilkan kepada Klien
+                </label>
+                <p className="mt-1 text-sm leading-6 text-[#777777]">
+                  Aktifkan untuk mengizinkan klien memantau proyek melalui
+                  halaman publik proyek.
                 </p>
               </div>
-            </label>
+            </div>
 
             <div className="h-px bg-[#EEEEEE]" />
 
@@ -898,7 +970,8 @@ export default function EditProjectPage() {
               saving ||
               clients.length === 0 ||
               statuses.length === 0 ||
-              (userRole === "Admin" && !picId)
+              (userRole === "Admin" && !picId) ||
+              !hasChanges
             }
             className={TEXT.primaryButton}
           >

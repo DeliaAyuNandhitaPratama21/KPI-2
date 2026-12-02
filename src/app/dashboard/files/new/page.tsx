@@ -202,15 +202,27 @@ export default function NewFilePage() {
             return;
           }
 
-          // Staff tidak memiliki akses SELECT langsung ke seluruh data proyek.
-          // project_id tetap diperoleh dari task yang memang ditugaskan kepadanya.
-          // Nama proyek tidak dimuat dari tabel projects agar tidak melanggar RLS.
-          setProjects(
-            assignedProjectIds.map((id) => ({
-              id,
-              project_name: "Proyek terkait tugas",
-            })),
-          );
+          // Ambil nama proyek hanya untuk proyek yang berasal dari tugas Staff.
+          // RLS "Staff can view assigned projects" membatasi hasil sesuai tugas
+          // yang ditugaskan kepada Staff yang sedang login.
+          const { data: assignedProjectData, error: assignedProjectsError } =
+            await supabase
+              .from("projects")
+              .select("id, project_name")
+              .in("id", assignedProjectIds)
+              .order("project_name", {
+                ascending: true,
+              });
+
+          if (!active) return;
+
+          if (assignedProjectsError) {
+            throw new Error(
+              `Gagal memuat proyek dari tugas: ${assignedProjectsError.message}`,
+            );
+          }
+
+          setProjects((assignedProjectData || []) as Project[]);
         } else {
           // Admin dan Project Manager dapat memilih semua proyek aktif.
           const { data: projectData, error: projectsError } = await supabase
@@ -312,18 +324,6 @@ export default function NewFilePage() {
     setError("");
     setSuccess("");
 
-    const selectedTask = tasks.find(
-      (task) => String(task.id) === String(value),
-    );
-
-    // Staff mendapatkan project_id dari tugas yang dipilih
-    if (isStaff && selectedTask) {
-      setProjectId(selectedTask.project_id);
-    }
-
-    if (isStaff && !value) {
-      setProjectId("");
-    }
   }
 
   // FILE CHANGE
@@ -603,7 +603,7 @@ export default function NewFilePage() {
       }
 
       setTimeout(() => {
-        router.push("/dashboard/files");
+        router.push("/dashboard/files?success=uploaded");
         router.refresh();
       }, 700);
     } catch (err) {
@@ -641,10 +641,6 @@ export default function NewFilePage() {
     }
   }
 
-  const selectedProject = projects.find(
-    (project) => String(project.id) === String(projectId),
-  );
-
   return (
     <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
       {/* TOMBOL KEMBALI */}
@@ -673,63 +669,49 @@ export default function NewFilePage() {
       {/* FORM */}
       <form onSubmit={handleSubmit} className={formClass}>
         {/* PROJECT */}
-        {!isStaff && (
-          <div className={fieldClass}>
-            <label htmlFor="project" className={TEXT.label}>
-              Proyek <span className="text-red-500">*</span>
-            </label>
+        <div className={fieldClass}>
+          <label htmlFor="project" className={TEXT.label}>
+            Proyek <span className="text-red-500">*</span>
+          </label>
 
-            <CustomSelect
-              id="project"
-              value={projectId}
-              onChange={(e) => handleProjectChange(e.target.value)}
-              required
-              disabled={loadingProjects || loading}
-            >
-              <option value="" disabled hidden>
-                Pilih proyek
+          <CustomSelect
+            id="project"
+            value={projectId}
+            onChange={(e) => handleProjectChange(e.target.value)}
+            required
+            disabled={loadingProjects || loading}
+          >
+            <option value="" disabled hidden>
+              Pilih proyek
+            </option>
+
+            {loadingProjects && (
+              <option value="" disabled>
+                Memuat proyek...
               </option>
-
-              {loadingProjects && (
-                <option value="" disabled>
-                  Memuat proyek...
-                </option>
-              )}
-
-              {!loadingProjects && projects.length === 0 && (
-                <option value="" disabled>
-                  Belum ada proyek
-                </option>
-              )}
-
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.project_name}
-                </option>
-              ))}
-            </CustomSelect>
-
-            {projects.length === 0 && !loadingProjects && (
-              <p className="text-xs leading-5 text-[#777777]">
-                Belum ada proyek. Tambahkan proyek terlebih dahulu sebelum
-                mengunggah file.
-              </p>
             )}
-          </div>
-        )}
 
-        {/* STAFF PROJECT INFORMATION */}
-        {isStaff && (
-          <div className={fieldClass}>
-            <label className={TEXT.label}>Proyek</label>
+            {!loadingProjects && projects.length === 0 && (
+              <option value="" disabled>
+                Belum ada proyek
+              </option>
+            )}
 
-            <div className="flex min-h-[54px] w-full items-center rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] px-4 text-sm text-[#777777]">
-              {selectedProject
-                ? selectedProject.project_name
-                : "Proyek akan terisi otomatis setelah memilih tugas"}
-            </div>
-          </div>
-        )}
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.project_name}
+              </option>
+            ))}
+          </CustomSelect>
+
+          {projects.length === 0 && !loadingProjects && (
+            <p className="text-xs leading-5 text-[#777777]">
+              {isStaff
+                ? "Belum ada proyek dari tugas yang ditugaskan kepadamu."
+                : "Belum ada proyek. Tambahkan proyek terlebih dahulu sebelum mengunggah file."}
+            </p>
+          )}
+        </div>
 
         {/* TASK */}
         <div className={fieldClass}>
@@ -749,11 +731,11 @@ export default function NewFilePage() {
               loading ||
               loadingProjects ||
               loadingTasks ||
-              (!isStaff && !projectId) ||
-              (isStaff && tasks.length === 0)
+              !projectId ||
+              tasks.length === 0
             }
           >
-            <option value="">
+            <option value="" disabled hidden>
               {loadingTasks
                 ? "Memuat tugas..."
                 : isStaff
@@ -767,11 +749,13 @@ export default function NewFilePage() {
                       : "File tidak terkait tugas"}
             </option>
 
-            {tasks.map((task) => (
-              <option key={task.id} value={task.id}>
-                {task.title}
-              </option>
-            ))}
+            {tasks
+              .filter((task) => String(task.project_id) === String(projectId))
+              .map((task) => (
+                <option key={task.id} value={task.id}>
+                  {task.title}
+                </option>
+              ))}
           </CustomSelect>
         </div>
 
@@ -851,8 +835,8 @@ export default function NewFilePage() {
 
         {/* STAFF VISIBILITY INFORMATION */}
         {isStaff && (
-          <div className="flex items-start gap-3 rounded-2xl border border-[#EEEEEE] bg-[#f7f7f5] p-4">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#f1ffcc] text-[#1f1e30]">
+          <div className="flex items-start gap-3 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] p-4">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#f1ffcc] text-[#1f1e30]">
               <svg
                 width="20"
                 height="20"
@@ -869,7 +853,7 @@ export default function NewFilePage() {
               </svg>
             </div>
             <div className="min-w-0">
-              <p className="text-base font-medium leading-6 text-[#1f1e30]">
+              <p className="text-sm font-medium text-[#1f1e30]">
                 Visibilitas file: Internal
               </p>
               <p className="mt-1 text-sm leading-6 text-[#777777]">

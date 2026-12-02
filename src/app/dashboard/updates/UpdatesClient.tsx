@@ -51,6 +51,23 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
   const [updateList, setUpdateList] = useState(updates);
   const [searchInput, setSearchInput] = useState(search);
   const [expandedProjectIds, setExpandedProjectIds] = useState<string[]>([]);
+  const [expandedStateRestored, setExpandedStateRestored] = useState(false);
+
+  // Pulihkan dropdown hanya ketika kembali dari halaman Edit Update.
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem("updates-expanded-projects");
+      sessionStorage.removeItem("updates-expanded-projects");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) setExpandedProjectIds(parsed);
+      }
+    } catch (error) {
+      console.error("Gagal memulihkan dropdown proyek:", error);
+    } finally {
+      setExpandedStateRestored(true);
+    }
+  }, []);
 
   // Sinkronkan data ketika hasil pencarian dari server berubah.
   useEffect(() => {
@@ -86,6 +103,8 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
 
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Update | null>(null);
+  const [visibilityTarget, setVisibilityTarget] = useState<Update | null>(null);
+  const [visibilityError, setVisibilityError] = useState("");
   const [deleteError, setDeleteError] = useState("");
   const [success, setSuccess] = useState("");
   const [pendingSuccessMessage, setPendingSuccessMessage] = useState("");
@@ -105,7 +124,18 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
 
     if (!message) return;
 
+    // Buka dropdown proyek terkait setelah update berhasil ditambahkan.
+    if (notification === "created") {
+      const projectId = params.get("project_id");
+      if (projectId) {
+        setExpandedProjectIds((current) =>
+          current.includes(projectId) ? current : [...current, projectId],
+        );
+      }
+    }
+
     params.delete("success");
+    params.delete("project_id");
     const queryString = params.toString();
     const cleanUrl = queryString ? `${pathname}?${queryString}` : pathname;
     window.history.replaceState(window.history.state, "", cleanUrl);
@@ -230,12 +260,26 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
   const canCreateUpdates = canManageUpdates;
   const canDeleteUpdates = canManageUpdates;
 
-  // UBAH VISIBILITAS PEMBARUAN
-  const toggleVisibility = async (item: Update) => {
-    if (!canManageUpdates || loadingId === item.id) return;
+  // KONFIRMASI UBAH VISIBILITAS PEMBARUAN
+  const openVisibilityDialog = (item: Update) => {
+    if (!canManageUpdates || loadingId !== null) return;
+    setVisibilityError("");
+    setVisibilityTarget(item);
+  };
 
-    setLoadingId(item.id);
+  const closeVisibilityDialog = () => {
+    if (loadingId !== null) return;
+    setVisibilityTarget(null);
+    setVisibilityError("");
+  };
+
+  const toggleVisibility = async () => {
+    if (!canManageUpdates || !visibilityTarget || loadingId !== null) return;
+
+    const item = visibilityTarget;
     const newVisibility = !item.client_visible;
+    setLoadingId(item.id);
+    setVisibilityError("");
 
     try {
       const { data, error } = await supabase
@@ -250,7 +294,7 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
           "Gagal mengubah visibilitas pembaruan:",
           error ?? "Tidak ada data yang diperbarui.",
         );
-        window.alert("Gagal mengubah visibilitas pembaruan.");
+        setVisibilityError("Gagal mengubah visibilitas pembaruan.");
         return;
       }
 
@@ -262,10 +306,18 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
         ),
       );
 
+      setVisibilityTarget(null);
+      setPendingSuccessMessage(
+        newVisibility
+          ? "Update proyek berhasil ditampilkan kepada klien."
+          : "Update proyek berhasil disembunyikan dari klien.",
+      );
       router.refresh();
     } catch (toggleError) {
       console.error("Kesalahan saat mengubah visibilitas:", toggleError);
-      window.alert("Terjadi kesalahan saat mengubah visibilitas pembaruan.");
+      setVisibilityError(
+        "Terjadi kesalahan saat mengubah visibilitas pembaruan.",
+      );
     } finally {
       setLoadingId(null);
     }
@@ -361,7 +413,7 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
             type="search"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Cari update, proyek..."
+            placeholder="Cari proyek, update proyek..."
             className="w-full min-w-0 bg-transparent text-sm text-[#1f1e30] outline-none placeholder:text-[#999999] [appearance:none] [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
           />
 
@@ -440,24 +492,11 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
                   >
                     <div className="flex min-w-0 items-center gap-4">
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#f1ffcc] text-[#1f1e30]">
-                        <svg
-                          width="24"
-                          height="24"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.8"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <rect x="3" y="3" width="18" height="18" rx="2" />
-                          <path d="M9 3v18M15 3v18M3 9h18M3 15h18" />
-                        </svg>
+                        <UpdateIcon />
                       </div>
 
                       <div className="min-w-0">
-                        <h3 className="truncate text-base font-semibold text-[#1f1e30]">
+                        <h3 className="line-clamp-2 break-words text-sm font-semibold text-[#1f1e30]">
                           {project.projectName}
                         </h3>
                         <p className="mt-1 text-sm text-[#777777]">
@@ -477,10 +516,15 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
                           aria-hidden="true"
                         >
                           <rect x="3" y="5" width="18" height="16" rx="2" />
-                          <path d="M16 3v4M8 3v4M3 10h18" strokeLinecap="round" />
+                          <path
+                            d="M16 3v4M8 3v4M3 10h18"
+                            strokeLinecap="round"
+                          />
                         </svg>
                         <div>
-                          <p className="text-xs text-[#777777]">Update terbaru</p>
+                          <p className="text-xs text-[#777777]">
+                            Update terbaru
+                          </p>
                           <p className="mt-0.5 whitespace-nowrap text-sm font-medium text-[#1f1e30]">
                             {formatUpdateDate(project.updates[0]?.created_at)}
                           </p>
@@ -500,15 +544,21 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
                   {isExpanded && (
                     <div className="border-t border-[#EEEEEE]">
                       <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#D6D3D1] scrollbar-track-transparent hover:scrollbar-thumb-[#A8A8A8]">
-                        <table className="w-full min-w-[850px] border-collapse">
+                        <table className="w-full min-w-[850px] table-auto border-collapse">
                           <thead>
                             <tr className="border-b border-[#EEEEEE] bg-[#fafaf9] text-left text-xs font-semibold uppercase tracking-wide text-[#777777]">
-                              <th className="px-7 py-4">Pembaruan</th>
-                              <th className="whitespace-nowrap px-7 py-4">Dibuat Oleh</th>
-                              <th className="whitespace-nowrap px-7 py-4">Tanggal</th>
-                              <th className="whitespace-nowrap px-7 py-4">Visibilitas</th>
+                              <th className="px-5 py-4">Pembaruan</th>
+                              <th className="whitespace-nowrap px-5 py-4">
+                                Dibuat Oleh
+                              </th>
+                              <th className="whitespace-nowrap px-5 py-4">
+                                Tanggal
+                              </th>
+                              <th className="whitespace-nowrap px-5 py-4">
+                                Visibilitas
+                              </th>
                               {canManageUpdates && (
-                                <th className="whitespace-nowrap px-7 py-4 text-center">
+                                <th className="whitespace-nowrap px-5 py-4 text-center">
                                   Tindakan
                                 </th>
                               )}
@@ -524,7 +574,7 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
                                   key={item.id}
                                   className="border-b border-[#EEEEEE] last:border-b-0"
                                 >
-                                  <td className="px-7 py-4">
+                                  <td className="px-5 py-4">
                                     <p className="text-sm font-medium text-[#1f1e30]">
                                       <span className="block max-w-[280px] truncate">
                                         {item.title || "-"}
@@ -537,7 +587,7 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
                                     )}
                                   </td>
 
-                                  <td className="px-7 py-4 align-middle">
+                                  <td className="px-5 py-4 align-middle">
                                     <p className="whitespace-nowrap text-sm font-medium text-[#1f1e30]">
                                       {pengguna?.name ?? "-"}
                                     </p>
@@ -548,19 +598,21 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
                                     )}
                                   </td>
 
-                                  <td className="whitespace-nowrap px-7 py-4">
-                                    <span className="text-sm text-[#555563]">
+                                  <td className="whitespace-nowrap px-5 py-4">
+                                    <span className="text-xs text-[#555563]">
                                       {formatUpdateDate(item.created_at)}
                                     </span>
                                   </td>
 
-                                  <td className="px-7 py-4 align-middle">
+                                  <td className="px-5 py-4 align-middle">
                                     <div className="flex h-full items-center">
                                       {canManageUpdates ? (
                                         <VisibilityToggle
                                           checked={Boolean(item.client_visible)}
                                           disabled={loadingId === item.id}
-                                          onChange={() => toggleVisibility(item)}
+                                          onChange={() =>
+                                            openVisibilityDialog(item)
+                                          }
                                         />
                                       ) : (
                                         <span
@@ -570,17 +622,27 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
                                               : "bg-[#F5F5F4]"
                                           }`}
                                         >
-                                          {item.client_visible ? "Klien" : "Internal"}
+                                          {item.client_visible
+                                            ? "Klien"
+                                            : "Internal"}
                                         </span>
                                       )}
                                     </div>
                                   </td>
 
                                   {canManageUpdates && (
-                                    <td className="px-7 py-4 text-center">
+                                    <td className="px-5 py-4 text-center">
                                       <div className="flex items-center justify-center gap-3">
                                         <Link
                                           href={`/dashboard/updates/${item.id}/edit`}
+                                          onClick={() =>
+                                            sessionStorage.setItem(
+                                              "updates-expanded-projects",
+                                              JSON.stringify(
+                                                expandedProjectIds,
+                                              ),
+                                            )
+                                          }
                                           className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#65A30D] bg-[#f1ffcc] px-3 py-1.5 text-sm font-normal text-[#65A30D] transition-colors hover:bg-[#e7f7b8]"
                                         >
                                           Edit
@@ -589,7 +651,9 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
                                         {canDeleteUpdates && (
                                           <button
                                             type="button"
-                                            onClick={() => openDeleteDialog(item)}
+                                            onClick={() =>
+                                              openDeleteDialog(item)
+                                            }
                                             disabled={loadingId === item.id}
                                             className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#DC2626] bg-[#fce2d3] px-3 py-1.5 text-sm font-normal text-[#DC2626] transition-colors hover:bg-[#f7d3c1] disabled:cursor-not-allowed disabled:opacity-50"
                                           >
@@ -620,7 +684,9 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
             </div>
 
             <h3 className="mt-4 text-sm font-semibold text-[#1f1e30]">
-              {searchInput ? "Pembaruan Tidak Ditemukan" : "Belum Ada Update Proyek"}
+              {searchInput
+                ? "Pembaruan Tidak Ditemukan"
+                : "Belum Ada Update Proyek"}
             </h3>
 
             <p className="mt-1 text-sm text-[#777777]">
@@ -641,6 +707,86 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
         )}
       </section>
 
+      {/* POPUP KONFIRMASI VISIBILITAS PEMBARUAN */}
+      {visibilityTarget && canManageUpdates && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 py-6 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeVisibilityDialog();
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="visibility-update-title"
+            className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f1ffcc] text-[#1f1e30]">
+              <span
+                className="material-symbols-outlined"
+                aria-hidden="true"
+                style={{ fontSize: "28px", fontWeight: 400, lineHeight: 1 }}
+              >
+                {visibilityTarget.client_visible
+                  ? "visibility_off"
+                  : "visibility"}
+              </span>
+            </div>
+
+            <div className="mt-5 text-center">
+              <h2
+                id="visibility-update-title"
+                className="text-lg font-semibold text-[#1f1e30]"
+              >
+                {visibilityTarget.client_visible
+                  ? "Sembunyikan Update?"
+                  : "Tampilkan Update kepada Klien?"}
+              </h2>
+              <p className="mx-auto mt-3 w-full max-w-[300px] text-center text-sm leading-6 text-[#777777] [text-wrap:balance]">
+                {visibilityTarget.client_visible
+                  ? "Update ini tidak akan dapat dilihat klien melalui halaman proyek publik."
+                  : "Update ini akan dapat dilihat klien melalui halaman proyek publik."}
+              </p>
+              <p className="mt-3 break-words text-sm font-semibold text-[#1f1e30] [overflow-wrap:anywhere]">
+                “{visibilityTarget.title}”
+              </p>
+            </div>
+
+            {visibilityError && (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-left text-sm text-red-600"
+              >
+                {visibilityError}
+              </div>
+            )}
+
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-center">
+              <button
+                type="button"
+                onClick={closeVisibilityDialog}
+                disabled={loadingId !== null}
+                className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[#1f1e30] px-5 text-sm font-normal text-white transition-colors hover:bg-[#333247] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={toggleVisibility}
+                disabled={loadingId !== null}
+                className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[#B7FE1A] px-5 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
+              >
+                {loadingId === visibilityTarget.id
+                  ? "Memproses..."
+                  : visibilityTarget.client_visible
+                    ? "Sembunyikan"
+                    : "Tampilkan"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* POPUP KONFIRMASI HAPUS PEMBARUAN */}
       {deleteTarget && canDeleteUpdates && (
         <div
@@ -655,22 +801,26 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
             aria-labelledby="delete-update-title"
             className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl"
           >
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f1ffcc] text-[#1f1e30]">
-              <svg
-                className="h-7 w-7"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#fce2d3] text-[#1f1e30]">
+              <span
+                className="material-symbols-outlined"
                 aria-hidden="true"
+                style={{
+                  fontSize: "28px",
+                  fontWeight: 400,
+                  fontStyle: "normal",
+                  lineHeight: 1,
+                  letterSpacing: "normal",
+                  textTransform: "none",
+                  whiteSpace: "nowrap",
+                  wordWrap: "normal",
+                  direction: "ltr",
+                  fontFeatureSettings: '"liga"',
+                  WebkitFontSmoothing: "antialiased",
+                }}
               >
-                <path d="M3 6h18" />
-                <path d="M8 6V4h8v2" />
-                <path d="m19 6-1 14H6L5 6" />
-                <path d="M10 11v5M14 11v5" />
-              </svg>
+                delete
+              </span>
             </div>
 
             <div className="mt-5 text-center">
@@ -713,7 +863,7 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
                 disabled={loadingId !== null}
                 className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[#B7FE1A] px-5 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
               >
-                {loadingId === deleteTarget.id ? "Menghapus..." : "Ya, Hapus"}
+                {loadingId === deleteTarget.id ? "Menghapus..." : "Hapus"}
               </button>
             </div>
           </div>

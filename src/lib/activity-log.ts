@@ -17,7 +17,12 @@ export async function createActivityLog({
 
   const {
     data: { user },
+    error: authError,
   } = await supabase.auth.getUser()
+
+  if (authError) {
+    return { error: authError }
+  }
 
   if (!user) {
     return {
@@ -25,15 +30,12 @@ export async function createActivityLog({
     }
   }
 
-  const { error } = await supabase
-    .from('activity_logs')
-    .insert({
-      user_id: user.id,
-      project_id: projectId ?? null,
-      action,
-      description,
-      metadata,
-    })
+  const { error } = await supabase.rpc('create_activity_log', {
+    p_action: action,
+    p_description: description,
+    p_project_id: projectId == null ? null : Number(projectId),
+    p_metadata: metadata,
+  })
 
   return { error }
 }

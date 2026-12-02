@@ -2,7 +2,6 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "../../../lib/supabase/client";
 
 type Task = {
@@ -14,11 +13,6 @@ type Task = {
   deadline: string | null;
   client_visible: boolean | null;
   assigned_to: string | null;
-  project_id: string | number;
-  assignee: {
-    name: string | null;
-    role: string | null;
-  } | null;
   projects: {
     id: string | number;
     project_name: string | null;
@@ -78,14 +72,10 @@ export default function TasksClient({
   currentUserId,
 }: TasksClientProps) {
   const [supabase] = useState(() => createClient());
-  const router = useRouter();
-  const pathname = usePathname();
 
   const canManageTasks = isAdmin || isProjectManager;
   const canManageTask = (task: Task) =>
     isAdmin || (isProjectManager && task.projects?.pic_id === currentUserId);
-  const canUpdateTaskStatus = (task: Task) =>
-    isStaff && task.assigned_to === currentUserId;
   const canDeleteTask = (task: Task) => canManageTask(task);
 
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -96,110 +86,46 @@ export default function TasksClient({
   const [visibilityError, setVisibilityError] = useState("");
   const [deleteError, setDeleteError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
-  const [success, setSuccess] = useState("");
-  const [pendingDeleteNotification, setPendingDeleteNotification] =
-    useState(false);
-  const [pendingSuccessMessage, setPendingSuccessMessage] = useState("");
-
-  // Pulihkan dropdown proyek dan baca notifikasi dari URL setelah tambah/edit.
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const expandedProjectId = params.get("expanded");
-
-    if (expandedProjectId) {
-      setExpandedProjects((current) =>
-        current.includes(expandedProjectId)
-          ? current
-          : [...current, expandedProjectId],
-      );
-      params.delete("expanded");
-    }
-
-    const notification = params.get("success");
-    const messages: Record<string, string> = {
-      created: "Tugas berhasil ditambahkan.",
-      updated: "Tugas berhasil diperbarui.",
-      deleted: "Tugas berhasil dihapus.",
-    };
-    const message = notification ? messages[notification] : "";
-
-    if (message) {
-      setPendingSuccessMessage(message);
-      params.delete("success");
-    }
-
-    const queryString = params.toString();
-    const cleanUrl = queryString ? `${pathname}?${queryString}` : pathname;
-    window.history.replaceState(window.history.state, "", cleanUrl);
-  }, [pathname]);
-
-  // Scroll ke atas terlebih dahulu, lalu tampilkan notifikasi tambah/edit.
-  useEffect(() => {
-    if (!pendingSuccessMessage) return;
-
-    let fallbackTimeout: ReturnType<typeof setTimeout> | undefined;
-    const showNotification = () => {
-      if (fallbackTimeout) clearTimeout(fallbackTimeout);
-      window.removeEventListener("scrollend", showNotification);
-      setSuccess(pendingSuccessMessage);
-      setPendingSuccessMessage("");
-    };
-
-    if (window.scrollY <= 0) {
-      showNotification();
-      return;
-    }
-
-    window.addEventListener("scrollend", showNotification, { once: true });
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    fallbackTimeout = setTimeout(showNotification, 3000);
-
-    return () => {
-      if (fallbackTimeout) clearTimeout(fallbackTimeout);
-      window.removeEventListener("scrollend", showNotification);
-    };
-  }, [pendingSuccessMessage]);
-
-  // Hilangkan notifikasi sukses secara otomatis setelah 3 detik.
-  useEffect(() => {
-    if (!success) return;
-    const timeout = setTimeout(() => setSuccess(""), 3000);
-    return () => clearTimeout(timeout);
-  }, [success]);
-
-  // Tampilkan notifikasi hapus setelah scroll ke atas selesai.
-  useEffect(() => {
-    if (!pendingDeleteNotification) return;
-
-    let fallbackTimeout: ReturnType<typeof setTimeout> | undefined;
-    const showNotification = () => {
-      if (fallbackTimeout) clearTimeout(fallbackTimeout);
-      window.removeEventListener("scrollend", showNotification);
-      setPendingDeleteNotification(false);
-      setSuccess("Tugas berhasil dihapus.");
-    };
-
-    if (window.scrollY <= 0) {
-      showNotification();
-      return;
-    }
-
-    window.addEventListener("scrollend", showNotification, { once: true });
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    fallbackTimeout = setTimeout(showNotification, 3000);
-
-    return () => {
-      if (fallbackTimeout) clearTimeout(fallbackTimeout);
-      window.removeEventListener("scrollend", showNotification);
-    };
-  }, [pendingDeleteNotification]);
-
+  const [visibilityTarget, setVisibilityTarget] = useState<Task | null>(null);
   const [updatingVisibility, setUpdatingVisibility] = useState<
     (string | number)[]
   >([]);
   const [deletingTask, setDeletingTask] = useState<string | number | null>(
     null,
   );
+  const [successMessage, setSuccessMessage] = useState("");
+
+  // NOTIFIKASI SETELAH TAMBAH/EDIT DARI REDIRECT
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const success = params.get("success");
+    const expanded = params.get("expanded");
+
+    if (expanded) {
+      setExpandedProjects((current) =>
+        current.includes(expanded) ? current : [...current, expanded],
+      );
+    }
+
+    if (success === "created") setSuccessMessage("Tugas berhasil ditambahkan.");
+    else if (success === "updated")
+      setSuccessMessage("Tugas berhasil diperbarui.");
+    else if (success === "report_created")
+      setSuccessMessage("Laporan tugas berhasil ditambahkan.");
+
+    if (success) {
+      params.delete("success");
+      const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`;
+      window.history.replaceState({}, "", cleanUrl);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!successMessage) return;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    const timeout = window.setTimeout(() => setSuccessMessage(""), 3500);
+    return () => window.clearTimeout(timeout);
+  }, [successMessage]);
   // AMBIL DATA TUGAS SESUAI ROLE PENGGUNA.
   useEffect(() => {
     let cancelled = false;
@@ -209,8 +135,10 @@ export default function TasksClient({
       setErrorMessage("");
 
       try {
-        let taskQuery = supabase.from("tasks").select(
-          `
+        let taskQuery = supabase
+          .from("tasks")
+          .select(
+            `
             id,
             title,
             description,
@@ -219,12 +147,7 @@ export default function TasksClient({
             deadline,
             client_visible,
             assigned_to,
-            project_id,
-            assignee:users!tasks_assigned_to_fkey (
-              name,
-              role
-            ),
-            projects (
+            projects!inner (
               id,
               project_name,
               is_archived,
@@ -236,17 +159,14 @@ export default function TasksClient({
               sort_order
             )
           `,
-        );
+          )
+          .eq("projects.is_archived", false);
 
         if (isStaff) {
           taskQuery = taskQuery.eq("assigned_to", currentUserId);
         } else if (isProjectManager) {
-          taskQuery = taskQuery
-            .eq("projects.pic_id", currentUserId)
-            .eq("projects.is_archived", false);
-        } else if (isAdmin) {
-          taskQuery = taskQuery.eq("projects.is_archived", false);
-        } else {
+          taskQuery = taskQuery.eq("projects.pic_id", currentUserId);
+        } else if (!isAdmin) {
           taskQuery = taskQuery.eq("id", -1);
         }
 
@@ -314,10 +234,12 @@ export default function TasksClient({
 
     const allProjectOrder = Array.from(
       new Map(
-        tasks.map((task) => [
-          String(task.project_id),
-          task.projects?.project_name || "Proyek terkait tugas",
-        ]),
+        tasks
+          .filter((task) => task.projects?.id)
+          .map((task) => [
+            String(task.projects!.id),
+            task.projects!.project_name || "Proyek Tanpa Nama",
+          ]),
       ).entries(),
     )
       .map(([id, name]) => ({ id, name }))
@@ -328,12 +250,14 @@ export default function TasksClient({
     );
 
     filteredTasks.forEach((task) => {
-      const projectId = String(task.project_id);
+      if (!task.projects) return;
+
+      const projectId = String(task.projects.id);
 
       if (!projects.has(projectId)) {
         projects.set(projectId, {
           id: projectId,
-          name: task.projects?.project_name || "Proyek terkait tugas",
+          name: task.projects.project_name || "Proyek Tanpa Nama",
           milestones: [],
           unassignedTasks: [],
           iconIndex: iconIndexes.get(projectId) ?? 0,
@@ -368,6 +292,11 @@ export default function TasksClient({
     // Urutkan milestone berdasarkan sort_order dari tabel milestones.
     projects.forEach((project) => {
       project.milestones.sort((a, b) => a.sort_order - b.sort_order);
+
+      // Urutkan task berdasarkan urutan dibuat (task pertama dibuat tampil paling atas).
+      project.milestones.forEach((milestone) => {
+        milestone.tasks.reverse();
+      });
     });
 
     return Array.from(projects.values()).sort((a, b) =>
@@ -375,8 +304,17 @@ export default function TasksClient({
     );
   }, [filteredTasks, tasks]);
 
-  // UBAH VISIBILITAS KLIEN
-  async function handleVisibilityToggle(task: Task) {
+  // BUKA POPUP KONFIRMASI VISIBILITAS
+  function handleVisibilityToggle(task: Task) {
+    if (!canManageTask(task) || updatingVisibility.includes(task.id)) return;
+    setVisibilityTarget(task);
+  }
+
+  // UBAH VISIBILITAS SETELAH KONFIRMASI
+  async function confirmVisibilityToggle() {
+    const task = visibilityTarget;
+    if (!task || !canManageTask(task) || updatingVisibility.includes(task.id))
+      return;
     if (!canManageTask(task) || updatingVisibility.includes(task.id)) return;
 
     const previousValue = task.client_visible ?? false;
@@ -412,6 +350,12 @@ export default function TasksClient({
         setVisibilityError(
           `Gagal mengubah visibilitas "${task.title}": ${error.message}`,
         );
+      } else {
+        setSuccessMessage(
+          newValue
+            ? "Tugas berhasil ditampilkan kepada klien."
+            : "Tugas berhasil disembunyikan dari klien.",
+        );
       }
     } catch (error) {
       console.error("Visibility update error:", error);
@@ -429,6 +373,7 @@ export default function TasksClient({
       );
     } finally {
       setUpdatingVisibility((prev) => prev.filter((id) => id !== task.id));
+      setVisibilityTarget(null);
     }
   }
 
@@ -471,20 +416,9 @@ export default function TasksClient({
         return;
       }
 
-      // Hilangkan tugas dari daftar, pertahankan dropdown proyek, lalu tampilkan notifikasi.
       setTasks((prev) => prev.filter((item) => item.id !== task.id));
-      const projectId = task.projects?.id;
       setDeleteTarget(null);
-      if (projectId) {
-        const normalizedProjectId = String(projectId);
-        setExpandedProjects((current) =>
-          current.includes(normalizedProjectId)
-            ? current
-            : [...current, normalizedProjectId],
-        );
-      }
-      setPendingDeleteNotification(true);
-      router.refresh();
+      setSuccessMessage("Tugas berhasil dihapus.");
     } catch (error) {
       console.error("Terjadi kesalahan saat menghapus tugas:", error);
       setDeleteError(
@@ -499,15 +433,14 @@ export default function TasksClient({
 
   return (
     <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
-      {success && (
+      {successMessage && (
         <div
           role="status"
           className="mb-5 rounded-xl border border-[#D9EAB5] bg-[#F1FFCC] px-4 py-3 text-sm font-medium text-[#1f1e30]"
         >
-          <span>{success}</span>
+          <span>{successMessage}</span>
         </div>
       )}
-
       {/* HEADER */}
       <div className="mb-8 mt-2 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div className="group flex w-full items-center gap-2 rounded-xl border border-[#EEEEEE] bg-white px-4 py-3 shadow-[0_2px_10px_rgba(31,30,48,0.04)] transition-colors focus-within:border-[#1f1e30] md:max-w-sm">
@@ -531,7 +464,7 @@ export default function TasksClient({
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari tugas, proyek, tahapan..."
+            placeholder="Cari proyek, tugas, milestone..."
             className="w-full min-w-0 bg-transparent text-sm text-[#1f1e30] outline-none placeholder:text-[#999999] [appearance:none] [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
           />
 
@@ -664,19 +597,12 @@ export default function TasksClient({
                     <div className="flex min-w-0 flex-1 items-center gap-4">
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#f1ffcc] text-[#1f1e30]">
                         <span className="material-symbols-outlined text-[26px]">
-                          {
-                            [
-                              "business",
-                              "shopping_cart",
-                              "laptop_mac",
-                              "school",
-                            ][project.iconIndex % 4]
-                          }
+                          {"business"}
                         </span>
                       </div>
 
                       <div className="min-w-0">
-                        <h3 className="truncate text-base font-semibold text-[#1f1e30]">
+                        <h3 className="line-clamp-2 break-words text-sm font-semibold text-[#1f1e30]">
                           {project.name}
                         </h3>
                         <p className={TEXT.subtitle}>
@@ -704,9 +630,7 @@ export default function TasksClient({
                         </div>
                       </div>
 
-                      <div className="hidden h-10 w-px shrink-0 bg-[#EEEEEE] sm:block" />
-
-                      <div className="flex min-w-[145px] flex-1 items-center gap-3 sm:flex-none">
+                      <div className="ml-3 flex min-w-[145px] flex-1 items-center gap-3 sm:flex-none">
                         <svg
                           className="h-5 w-5 shrink-0 text-[#777777]"
                           viewBox="0 0 24 24"
@@ -749,7 +673,6 @@ export default function TasksClient({
                           unassignedTasks={project.unassignedTasks}
                           canManageTasks={canManageTasks}
                           canManageTask={canManageTask}
-                          canUpdateTaskStatus={canUpdateTaskStatus}
                           canDeleteTask={canDeleteTask}
                           isStaff={isStaff}
                           updatingVisibility={updatingVisibility}
@@ -769,11 +692,7 @@ export default function TasksClient({
             })}
           </div>
         ) : (
-          <div
-            className={`flex flex-col items-center justify-center px-5 py-13 text-center ${
-              isStaff ? "min-h-[254px]" : ""
-            }`}
-          >
+          <div className="flex min-h-[254px] flex-col items-center justify-center px-5 py-13 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#f1ffcc]">
               <TaskIcon />
             </div>
@@ -802,6 +721,77 @@ export default function TasksClient({
         )}
       </section>
 
+      {/* POPUP KONFIRMASI VISIBILITAS TUGAS */}
+      {visibilityTarget && canManageTask(visibilityTarget) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 py-6 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setVisibilityTarget(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="visibility-task-title"
+            className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f1ffcc] text-[#1f1e30]">
+              <span
+                className="material-symbols-outlined"
+                aria-hidden="true"
+                style={{ fontSize: "28px", fontWeight: 400, lineHeight: 1 }}
+              >
+                {visibilityTarget.client_visible
+                  ? "visibility_off"
+                  : "visibility"}
+              </span>
+            </div>
+
+            <div className="mt-5 text-center">
+              <h2
+                id="visibility-task-title"
+                className="text-lg font-semibold text-[#1f1e30]"
+              >
+                {visibilityTarget.client_visible
+                  ? "Sembunyikan Tugas?"
+                  : "Tampilkan Tugas kepada Klien?"}
+              </h2>
+              <p className="mx-auto mt-3 w-full max-w-[300px] text-center text-sm leading-6 text-[#777777] [text-wrap:balance]">
+                {visibilityTarget.client_visible
+                  ? "Tugas ini tidak akan dapat dilihat klien lagi dan hanya tersedia untuk tim internal."
+                  : "Klien dapat melihat tugas ini melalui halaman proyek publik."}
+              </p>
+              <p className="mt-3 break-words text-sm font-semibold text-[#1f1e30] [overflow-wrap:anywhere]">
+                “{visibilityTarget.title || "Tanpa Judul"}”
+              </p>
+            </div>
+
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-center">
+              <button
+                type="button"
+                onClick={() => setVisibilityTarget(null)}
+                disabled={updatingVisibility.includes(visibilityTarget.id)}
+                className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[#1f1e30] px-5 text-sm font-normal text-white transition-colors hover:bg-[#333247] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={updatingVisibility.includes(visibilityTarget.id)}
+                onClick={confirmVisibilityToggle}
+                className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[#B7FE1A] px-5 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
+              >
+                {updatingVisibility.includes(visibilityTarget.id)
+                  ? "Memproses..."
+                  : visibilityTarget.client_visible
+                    ? "Sembunyikan"
+                    : "Tampilkan"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* POPUP KONFIRMASI HAPUS TUGAS */}
       {deleteTarget && canDeleteTask(deleteTarget) && (
         <div
@@ -820,22 +810,26 @@ export default function TasksClient({
             className="w-full max-w-sm rounded-2xl border border-[#EEEEEE] bg-white p-6 shadow-xl sm:p-7"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f1ffcc] text-[#1f1e30]">
-              <svg
-                className="h-7 w-7"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#fce2d3] text-[#1f1e30]">
+              <span
+                className="material-symbols-outlined"
                 aria-hidden="true"
+                style={{
+                  fontSize: "28px",
+                  fontWeight: 400,
+                  fontStyle: "normal",
+                  lineHeight: 1,
+                  letterSpacing: "normal",
+                  textTransform: "none",
+                  whiteSpace: "nowrap",
+                  wordWrap: "normal",
+                  direction: "ltr",
+                  fontFeatureSettings: '"liga"',
+                  WebkitFontSmoothing: "antialiased",
+                }}
               >
-                <path d="M3 6h18" />
-                <path d="M8 6V4h8v2" />
-                <path d="m19 6-1 14H6L5 6" />
-                <path d="M10 11v5M14 11v5" />
-              </svg>
+                delete
+              </span>
             </div>
 
             <h2
@@ -879,7 +873,7 @@ export default function TasksClient({
                 onClick={confirmDeleteTask}
                 className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-5 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
               >
-                {deletingTask !== null ? "Menghapus..." : "Ya, Hapus"}
+                {deletingTask !== null ? "Menghapus..." : "Hapus"}
               </button>
             </div>
           </div>
@@ -889,16 +883,24 @@ export default function TasksClient({
   );
 }
 
-function TaskTableHeaderRow({ showActions }: { showActions: boolean }) {
+function TaskTableHeaderRow({
+  canManageTasks,
+  isStaff,
+}: {
+  canManageTasks: boolean;
+  isStaff: boolean;
+}) {
   return (
     <tr className="border-b border-[#EEEEEE] bg-[#fafaf9] text-left text-xs font-semibold uppercase tracking-wide text-[#777777]">
       <th className="px-7 py-4">Tugas</th>
-      <th className="whitespace-nowrap px-7 py-4">PIC</th>
+      <th className="px-7 py-4">Milestone</th>
       <th className="px-7 py-4">Prioritas</th>
       <th className="px-7 py-4">Status</th>
       <th className="whitespace-nowrap px-7 py-4">Tenggat Waktu</th>
-      <th className="whitespace-nowrap px-7 py-4">Visibilitas</th>
-      {showActions && <th className="px-7 py-4 text-center">Tindakan</th>}
+      {(canManageTasks || isStaff) && (
+        <th className="whitespace-nowrap px-7 py-4">Visibilitas Klien</th>
+      )}
+      <th className="px-7 py-4 text-center">Tindakan</th>
     </tr>
   );
 }
@@ -910,7 +912,6 @@ function ProjectTaskTable({
   unassignedTasks,
   canManageTasks,
   canManageTask,
-  canUpdateTaskStatus,
   canDeleteTask,
   isStaff,
   updatingVisibility,
@@ -922,7 +923,6 @@ function ProjectTaskTable({
   unassignedTasks: Task[];
   canManageTasks: boolean;
   canManageTask: (task: Task) => boolean;
-  canUpdateTaskStatus: (task: Task) => boolean;
   canDeleteTask: (task: Task) => boolean;
   isStaff: boolean;
   updatingVisibility: (string | number)[];
@@ -930,86 +930,50 @@ function ProjectTaskTable({
   onVisibilityToggle: (task: Task) => void;
   onDelete: (task: Task) => void;
 }) {
-  const showActions = canManageTasks || isStaff;
-  const columnCount = 6 + (showActions ? 1 : 0);
-
   return (
     <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#D6D3D1] scrollbar-track-transparent hover:scrollbar-thumb-[#A8A8A8]">
       <table
-        className={`w-full ${
-          isStaff ? "min-w-[1050px]" : "min-w-[1150px]"
+        className={`w-full table-auto ${
+          isStaff ? "min-w-[1000px]" : "min-w-[1150px]"
         } border-collapse`}
       >
         <tbody>
-          {/* HEADER TABEL - HANYA SATU KALI */}
-          <TaskTableHeaderRow showActions={showActions} />
+          {/* HEADER TABEL */}
+          <TaskTableHeaderRow canManageTasks={canManageTasks} isStaff={isStaff} />
 
-          {/* DAFTAR MILESTONE */}
-          {milestones.map((milestone) => (
-            <Fragment key={milestone.id}>
-              {/* PEMISAH MILESTONE */}
-              <tr className="border-y border-[#EEEEEE] bg-[#fafaf9]">
-                <td colSpan={columnCount} className="px-7 py-3.5">
-                  <div className="flex items-center gap-3">
-                    <span className="h-2 w-2 shrink-0 rounded-full bg-[#B7FE1A]" />
-                    <span className="text-sm font-semibold text-[#1f1e30]">
-                      {milestone.name}
-                    </span>
-                  </div>
-                </td>
-              </tr>
-
-              {/* DAFTAR TUGAS */}
-              {milestone.tasks.map((task) => (
-                <ProjectTaskRow
-                  key={task.id}
-                  task={task}
-                  canManageTasks={canManageTasks}
-                  canManageTask={canManageTask}
-                  canUpdateTaskStatus={canUpdateTaskStatus}
-                  canDeleteTask={canDeleteTask}
-                  updatingVisibility={updatingVisibility}
-                  deletingTask={deletingTask}
-                  onVisibilityToggle={onVisibilityToggle}
-                  onDelete={onDelete}
-                />
-              ))}
-            </Fragment>
-          ))}
+          {/* DAFTAR TUGAS: MILESTONE DITAMPILKAN DI KOLOM */}
+          {milestones.flatMap((milestone) =>
+            milestone.tasks.map((task) => (
+              <ProjectTaskRow
+                key={task.id}
+                task={task}
+                canManageTasks={canManageTasks}
+                isStaff={isStaff}
+                canManageTask={canManageTask}
+                canDeleteTask={canDeleteTask}
+                updatingVisibility={updatingVisibility}
+                deletingTask={deletingTask}
+                onVisibilityToggle={onVisibilityToggle}
+                onDelete={onDelete}
+              />
+            )),
+          )}
 
           {/* TUGAS TANPA MILESTONE */}
-          {unassignedTasks.length > 0 && (
-            <>
-              <tr className="border-y border-[#EEEEEE] bg-[#fafaf9]">
-                <td colSpan={columnCount} className="px-7 py-3.5">
-                  <div className="flex items-center gap-3">
-                    <span className="h-2 w-2 shrink-0 rounded-full bg-[#D4D4D4]" />
-                    <span className="text-sm font-semibold text-[#1f1e30]">
-                      Belum Memiliki Tahapan
-                    </span>
-                    <span className="rounded-full bg-white px-2.5 py-1 text-xs text-[#777777]">
-                      {unassignedTasks.length} tugas
-                    </span>
-                  </div>
-                </td>
-              </tr>
-
-              {unassignedTasks.map((task) => (
-                <ProjectTaskRow
-                  key={task.id}
-                  task={task}
-                  canManageTasks={canManageTasks}
-                  canManageTask={canManageTask}
-                  canUpdateTaskStatus={canUpdateTaskStatus}
-                  canDeleteTask={canDeleteTask}
-                  updatingVisibility={updatingVisibility}
-                  deletingTask={deletingTask}
-                  onVisibilityToggle={onVisibilityToggle}
-                  onDelete={onDelete}
-                />
-              ))}
-            </>
-          )}
+          {unassignedTasks.map((task) => (
+            <ProjectTaskRow
+              key={task.id}
+              task={task}
+              canManageTasks={canManageTasks}
+              isStaff={isStaff}
+              canManageTask={canManageTask}
+              canDeleteTask={canDeleteTask}
+              updatingVisibility={updatingVisibility}
+              deletingTask={deletingTask}
+              onVisibilityToggle={onVisibilityToggle}
+              onDelete={onDelete}
+            />
+          ))}
         </tbody>
       </table>
     </div>
@@ -1019,8 +983,8 @@ function ProjectTaskTable({
 function ProjectTaskRow({
   task,
   canManageTasks,
+  isStaff,
   canManageTask,
-  canUpdateTaskStatus,
   canDeleteTask,
   updatingVisibility,
   deletingTask,
@@ -1029,8 +993,8 @@ function ProjectTaskRow({
 }: {
   task: Task;
   canManageTasks: boolean;
+  isStaff: boolean;
   canManageTask: (task: Task) => boolean;
-  canUpdateTaskStatus: (task: Task) => boolean;
   canDeleteTask: (task: Task) => boolean;
   updatingVisibility: (string | number)[];
   deletingTask: string | number | null;
@@ -1051,13 +1015,10 @@ function ProjectTaskRow({
           </p>
         )}
       </td>
-      <td className="px-7 py-4 align-middle">
-        <p className="whitespace-nowrap text-sm font-medium text-[#1f1e30]">
-          {task.assignee?.name || "-"}
-        </p>
-        {task.assignee?.role && (
-          <p className="mt-1 text-xs text-[#777777]">{task.assignee.role}</p>
-        )}
+      <td className="px-7 py-4">
+        <span className="text-sm text-[#555563]">
+          {task.milestones?.name || "-"}
+        </span>
       </td>
       <td className="px-7 py-4">
         <PriorityBadge priority={task.priority} />
@@ -1068,53 +1029,51 @@ function ProjectTaskRow({
       <td className="whitespace-nowrap px-7 py-4">
         <DeadlineDisplay deadline={task.deadline} status={task.status} />
       </td>
-      <td className="px-7 py-4 align-middle">
-        <div className="flex h-full items-center">
-          {canManageTask(task) ? (
-            <VisibilityToggle
-              checked={task.client_visible ?? false}
-              disabled={updatingVisibility.includes(task.id)}
-              onChange={() => onVisibilityToggle(task)}
-            />
+      {(isStaff || (canManageTasks && canManageTask(task))) && (
+        <td className="px-7 py-4 align-middle">
+          {isStaff ? (
+            <VisibilityBadge visible={task.client_visible ?? false} />
           ) : (
-            <VisibilityBadge clientVisible={task.client_visible ?? false} />
+            <div className="flex h-full items-center">
+              <VisibilityToggle
+                checked={task.client_visible ?? false}
+                disabled={updatingVisibility.includes(task.id)}
+                onChange={() => onVisibilityToggle(task)}
+              />
+            </div>
           )}
-        </div>
-      </td>
-
-      {((canManageTasks && canManageTask(task)) ||
-        canUpdateTaskStatus(task)) && (
-        <td className="px-7 py-4 text-center">
-          <div className="flex items-center justify-center gap-3">
-            <Link
-              href={`/dashboard/tasks/${task.id}/reports`}
-              className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#93C5FD] bg-[#EFF6FF] px-3 py-1.5 text-sm font-normal text-[#2563EB] transition-colors hover:bg-[#DBEAFE]"
-            >
-              Laporan
-            </Link>
-
-            {canManageTasks && canManageTask(task) && (
+        </td>
+      )}
+      <td className="px-7 py-4 text-center">
+        <div className="flex items-center justify-center gap-3">
+          <Link
+            href={`/dashboard/tasks/${task.id}/reports`}
+            className="inline-flex items-center justify-center rounded-lg border border-[#2563EB] bg-[#DBEAFE] px-3 py-1.5 text-sm font-normal text-[#2563EB] transition-colors hover:bg-[#BFDBFE]"
+          >
+            Laporan
+          </Link>
+          {canManageTasks && canManageTask(task) && (
+            <>
               <Link
                 href={`/dashboard/tasks/${task.id}/edit`}
                 className={editButtonClass}
               >
                 Edit
               </Link>
-            )}
-
-            {canManageTasks && canDeleteTask(task) && (
-              <button
-                type="button"
-                onClick={() => onDelete(task)}
-                disabled={deletingTask !== null}
-                className={deleteButtonClass}
-              >
-                {deletingTask === task.id ? "Menghapus..." : "Hapus"}
-              </button>
-            )}
-          </div>
-        </td>
-      )}
+              {canDeleteTask(task) && (
+                <button
+                  type="button"
+                  onClick={() => onDelete(task)}
+                  disabled={deletingTask !== null}
+                  className={deleteButtonClass}
+                >
+                  {deletingTask === task.id ? "Menghapus..." : "Hapus"}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </td>
     </tr>
   );
 }
@@ -1264,7 +1223,7 @@ function PriorityBadge({ priority }: { priority: string | null }) {
       : normalized === "medium" || normalized === "sedang"
         ? "bg-[#feefd2]"
         : normalized === "low" || normalized === "rendah"
-          ? "bg-[#d8edcf]"
+          ? "bg-[#E8F5C8]"
           : "bg-[#F5F5F4]";
 
   const label =
@@ -1333,11 +1292,11 @@ function StatusBadge({ status }: { status: string | null }) {
   const styles = isCompleted
     ? "bg-[#DCE8F2]"
     : isInProgress
-      ? "bg-[#f1ffcc]"
+      ? "bg-[#E8F5C8]"
       : isPostponed
         ? "bg-[#feefd2]"
         : isQueued || isPending
-          ? "bg-[#e2e8e0]"
+          ? "bg-[#E2DEF7]"
           : "bg-[#F5F5F4]";
 
   return (
@@ -1349,15 +1308,15 @@ function StatusBadge({ status }: { status: string | null }) {
   );
 }
 
-// BADGE VISIBILITAS KLIEN
-function VisibilityBadge({ clientVisible }: { clientVisible: boolean }) {
+// PILL VISIBILITAS KLIEN UNTUK STAFF (HANYA MELIHAT STATUS)
+function VisibilityBadge({ visible }: { visible: boolean }) {
   return (
     <span
-      className={`inline-flex items-center justify-center rounded-full px-3 py-1 text-xs font-medium text-[#1f1e30] ${
-        clientVisible ? "bg-[#f1ffcc]" : "bg-[#F5F5F4]"
+      className={`inline-flex min-w-[88px] items-center justify-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium text-[#1f1e30] ${
+        visible ? "bg-[#f1ffcc]" : "bg-[#F5F5F4]"
       }`}
     >
-      {clientVisible ? "Klien" : "Internal"}
+      {visible ? "Client" : "Internal"}
     </span>
   );
 }
@@ -1397,7 +1356,7 @@ function VisibilityToggle({
       </span>
 
       <span className="text-xs font-medium text-[#555563]">
-        {checked ? "Klien" : "Internal"}
+        {checked ? "Client" : "Internal"}
       </span>
     </button>
   );

@@ -2,7 +2,11 @@ import Link from "next/link";
 import { createClient } from "../../../lib/supabase/server";
 import { requireRole } from "../../auth/role-guard";
 import CopyPublicLink from "../../../components/copy-public-link";
-import ProjectActions, { ProjectDeleteNotification, ProjectsSearch } from "./ProjectActions";
+import ProjectActions, {
+  ProjectDeleteNotification,
+  ProjectsSearch,
+  ProjectVisibilityToggle,
+} from "./ProjectActions";
 
 type ProjectsPageProps = {
   searchParams: Promise<{
@@ -112,7 +116,8 @@ export default async function ProjectsPage({
         name
       ),
       project_manager:users!projects_pic_id_fkey (
-        name
+        name,
+        role
       ),
       staff_pic:users!projects_pic_fkey (
         name
@@ -203,6 +208,51 @@ export default async function ProjectsPage({
 
   const filteredProjects = projects ?? [];
 
+  // Ambil seluruh anggota Staff dari project_members untuk ditampilkan di PIC.
+  const projectIds = filteredProjects.map((project) => project.id);
+  const staffByProject: Record<number, { name: string; role?: string }[]> = {};
+
+  if (projectIds.length > 0) {
+    const { data: projectMembers, error: membersError } = await supabase
+      .from("project_members")
+      .select("project_id, user_id")
+      .in("project_id", projectIds);
+
+    if (membersError) {
+      console.error("Gagal memuat anggota proyek:", membersError);
+    } else if (projectMembers && projectMembers.length > 0) {
+      const memberUserIds = [
+        ...new Set(projectMembers.map((member) => member.user_id)),
+      ];
+      const { data: memberUsers, error: memberUsersError } = await supabase
+        .from("users")
+        .select("id, name, role")
+        .in("id", memberUserIds);
+
+      if (memberUsersError) {
+        console.error("Gagal memuat nama anggota proyek:", memberUsersError);
+      } else {
+        const usersById = new Map(
+          (memberUsers ?? []).map((user) => [user.id, user]),
+        );
+
+        projectMembers.forEach((member) => {
+          const user = usersById.get(member.user_id);
+          if (!user?.name) return;
+
+          if (!staffByProject[member.project_id]) {
+            staffByProject[member.project_id] = [];
+          }
+
+          staffByProject[member.project_id].push({
+            name: user.name,
+            role: user.role,
+          });
+        });
+      }
+    }
+  }
+
   const isStaff = profile.role === "Staff";
   const isAdmin = profile.role === "Admin";
   const canManage = isAdmin || profile.role === "Project Manager";
@@ -216,47 +266,56 @@ export default async function ProjectsPage({
         <ProjectsSearch search={search} />
 
         {/* TOMBOL AKSI */}
-        {canManage && (
+        {isAdmin && (
           <div className="flex flex-col gap-2 sm:flex-row">
             {isAdmin && (
               <Link
                 href="/dashboard/projects/archive"
                 className={TEXT.secondaryButton}
               >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                <span
+                  className="material-symbols-outlined inline-flex items-center justify-center leading-none"
                   aria-hidden="true"
+                  style={{
+                    fontSize: "20px",
+                    fontWeight: 400,
+                    fontStyle: "normal",
+                    lineHeight: 1,
+                    letterSpacing: "normal",
+                    textTransform: "none",
+                    whiteSpace: "nowrap",
+                    wordWrap: "normal",
+                    direction: "ltr",
+                    fontFeatureSettings: '"liga"',
+                    WebkitFontSmoothing: "antialiased",
+                  }}
                 >
-                  <rect x="3" y="4" width="18" height="4" rx="1" />
-                  <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8" />
-                  <path d="M10 12h4" />
-                </svg>
+                  archive
+                </span>
                 Arsip
               </Link>
             )}
 
             <Link href="/dashboard/projects/new" className={TEXT.primaryButton}>
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+              <span
+                className="material-symbols-outlined inline-flex items-center justify-center leading-none"
                 aria-hidden="true"
+                style={{
+                  fontSize: "20px",
+                  fontWeight: 400,
+                  fontStyle: "normal",
+                  lineHeight: 1,
+                  letterSpacing: "normal",
+                  textTransform: "none",
+                  whiteSpace: "nowrap",
+                  wordWrap: "normal",
+                  direction: "ltr",
+                  fontFeatureSettings: '"liga"',
+                  WebkitFontSmoothing: "antialiased",
+                }}
               >
-                <path d="M12 5v14" />
-                <path d="M5 12h14" />
-              </svg>
+                add
+              </span>
               Tambah
             </Link>
           </div>
@@ -278,11 +337,11 @@ export default async function ProjectsPage({
             <table
               className={`w-full ${
                 isStaff ? "min-w-[1050px]" : "min-w-[1150px]"
-              } border-collapse text-left`}
+              } table-auto border-collapse text-left`}
             >
               <thead>
                 <tr className="border-b border-[#EEEEEE] bg-[#fafaf9] text-left text-xs font-semibold uppercase tracking-wide text-[#777777]">
-                  <th className="w-[360px] min-w-[360px] whitespace-nowrap px-7 py-4">
+                  <th className="whitespace-nowrap py-4 pl-5 pr-7 sm:pl-6">
                     Nama Proyek
                   </th>
                   <th className="whitespace-nowrap px-7 py-4">Nama Klien</th>
@@ -291,7 +350,7 @@ export default async function ProjectsPage({
                   <th className="px-7 py-4">Progres</th>
                   <th className="whitespace-nowrap px-7 py-4">Tenggat Waktu</th>
                   <th className="whitespace-nowrap px-7 py-4">Visibilitas</th>
-                  <th className="px-7 py-4">Tautan Publik</th>
+                  <th className="whitespace-nowrap px-7 py-4">Tautan Publik</th>
                   {!isStaff && (
                     <th className="px-7 py-4 text-center">Tindakan</th>
                   )}
@@ -338,8 +397,8 @@ export default async function ProjectsPage({
                       className="border-b border-[#EEEEEE] last:border-b-0"
                     >
                       {/* NAMA PROYEK */}
-                      <td className="w-[360px] min-w-[360px] px-7 py-4">
-                        <p className="line-clamp-2 text-sm font-medium text-[#1f1e30]">
+                      <td className="min-w-[240px] py-4 pl-5 pr-7 sm:pl-6">
+                        <p className="text-sm font-medium text-[#1f1e30]">
                           {project.project_name || "-"}
                         </p>
 
@@ -349,47 +408,73 @@ export default async function ProjectsPage({
                       </td>
 
                       {/* KLIEN */}
-                      <td className={`px-7 py-4 ${TEXT.secondary}`}>
+                      <td
+                        className={`whitespace-nowrap px-7 py-4 ${TEXT.secondary}`}
+                      >
                         {Array.isArray(project.clients)
                           ? project.clients[0]?.company_name || "-"
                           : project.clients?.company_name || "-"}
                       </td>
 
                       {/* PIC PROYEK */}
-                      <td className="whitespace-nowrap px-7 py-4">
-                        <div className="flex flex-col gap-2">
+                      <td className="px-7 py-4">
+                        <div className="flex min-w-[220px] flex-col gap-2.5">
                           {(() => {
-                            const manager = Array.isArray(project.project_manager)
+                            const manager = Array.isArray(
+                              project.project_manager,
+                            )
                               ? project.project_manager[0]
                               : project.project_manager;
-                            const staff = Array.isArray(project.staff_pic)
+                            const legacyStaff = Array.isArray(project.staff_pic)
                               ? project.staff_pic[0]
                               : project.staff_pic;
+                            const projectStaff =
+                              staffByProject[project.id] ?? [];
+                            const displayedStaff =
+                              projectStaff.length > 0
+                                ? projectStaff
+                                : legacyStaff?.name
+                                  ? [
+                                      {
+                                        name: legacyStaff.name,
+                                        role: legacyStaff.role,
+                                      },
+                                    ]
+                                  : [];
 
                             return (
                               <>
-                                <div>
-                                  <p className="text-sm font-medium text-[#1f1e30]">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                  <span className="text-sm font-medium leading-5 text-[#1f1e30]">
                                     {manager?.name || "-"}
-                                  </p>
+                                  </span>
                                   {manager?.role && (
-                                    <p className="mt-0.5 text-xs text-[#777777]">
-                                      {manager.role}
-                                    </p>
+                                    <span
+                                      title={manager.role}
+                                      className="inline-flex shrink-0 items-center rounded-full bg-[#DCE8F2] px-2 py-0.5 text-[10px] font-medium text-[#1f1e30]"
+                                    >
+                                      PM
+                                    </span>
                                   )}
                                 </div>
-                                {staff?.name && (
-                                  <div>
-                                    <p className="text-sm font-medium text-[#1f1e30]">
+                                {displayedStaff.map((staff, index) => (
+                                  <div
+                                    key={`${project.id}-staff-${index}`}
+                                    className="flex flex-wrap items-center gap-x-2 gap-y-1"
+                                  >
+                                    <span className="text-sm font-medium leading-5 text-[#1f1e30]">
                                       {staff.name}
-                                    </p>
+                                    </span>
                                     {staff.role && (
-                                      <p className="mt-0.5 text-xs text-[#777777]">
-                                        {staff.role}
-                                      </p>
+                                      <span
+                                        title={staff.role}
+                                        className="inline-flex shrink-0 items-center rounded-full bg-[#E8F5C8] px-2 py-0.5 text-[10px] font-medium text-[#1f1e30]"
+                                      >
+                                        Staff
+                                      </span>
                                     )}
                                   </div>
-                                )}
+                                ))}
                               </>
                             );
                           })()}
@@ -455,15 +540,11 @@ export default async function ProjectsPage({
 
                       {/* VISIBILITAS */}
                       <td className="whitespace-nowrap px-7 py-4">
-                        <span
-                          className={`inline-flex items-center justify-center rounded-full px-3 py-1 text-xs font-medium text-[#1f1e30] ${
-                            project.public_visibility
-                              ? "bg-[#f1ffcc]"
-                              : "bg-[#F5F5F4]"
-                          }`}
-                        >
-                          {project.public_visibility ? "Klien" : "Internal"}
-                        </span>
+                        <ProjectVisibilityToggle
+                          projectId={project.id}
+                          initialVisibility={project.public_visibility}
+                          canManage={canManage}
+                        />
                       </td>
 
                       {/* TAUTAN PUBLIK */}
@@ -482,7 +563,7 @@ export default async function ProjectsPage({
                             <CopyPublicLink token={project.public_token} />
                           </div>
                         ) : (
-                          <span className="inline-flex items-center rounded-full bg-[#F5F5F4] px-3 py-1 text-xs font-medium text-[#777777]">
+                          <span className="inline-flex items-center rounded-full bg-[#F5F5F4] px-3 py-1 text-xs font-medium text-[#1f1e30]">
                             Nonaktif
                           </span>
                         )}
@@ -516,11 +597,7 @@ export default async function ProjectsPage({
             </table>
           </div>
         ) : (
-          <div
-            className={`flex flex-col items-center justify-center px-5 py-13 text-center ${
-              isStaff ? "min-h-[254px]" : ""
-            }`}
-          >
+          <div className="flex min-h-[254px] flex-col items-center justify-center px-5 py-13 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#F1FFCC]">
               <ProjectIcon />
             </div>
@@ -535,7 +612,7 @@ export default async function ProjectsPage({
                 : "Belum ada proyek yang terdaftar untuk ditampilkan."}
             </p>
 
-            {!search && canManage && (
+            {!search && isAdmin && (
               <Link
                 href="/dashboard/projects/new"
                 className="mt-5 inline-flex items-center justify-center whitespace-nowrap text-sm font-medium text-[#65A30D] transition-colors hover:text-[#4D7C0F]"
@@ -578,7 +655,7 @@ function ProjectStatusBadge({ status }: { status: string | null | undefined }) {
 
   const statusStyles: Record<string, string> = {
     "menunggu antrian": "bg-[#e2e8e0]",
-    berjalan: "bg-[#f1ffcc]",
+    berjalan: "bg-[#E8F5C8]",
     ditunda: "bg-[#feefd2]",
     selesai: "bg-[#DCE8F2]",
   };

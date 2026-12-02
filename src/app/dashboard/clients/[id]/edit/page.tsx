@@ -78,6 +78,23 @@ export default function EditClientPage() {
   const [address, setAddress] = useState("");
   const [notes, setNotes] = useState("");
 
+  const [initialValues, setInitialValues] = useState({
+    companyName: "",
+    contactPerson: "",
+    whatsapp: "",
+    email: "",
+    address: "",
+    notes: "",
+  });
+
+  const hasChanges =
+    companyName.trim() !== initialValues.companyName.trim() ||
+    contactPerson.trim() !== initialValues.contactPerson.trim() ||
+    whatsapp.trim() !== initialValues.whatsapp.trim() ||
+    email.trim() !== initialValues.email.trim() ||
+    address.trim() !== initialValues.address.trim() ||
+    notes.trim() !== initialValues.notes.trim();
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -129,6 +146,14 @@ export default function EditClientPage() {
       setEmail(clientData.email ?? "");
       setAddress(clientData.address ?? "");
       setNotes(clientData.notes ?? "");
+      setInitialValues({
+        companyName: clientData.company_name ?? "",
+        contactPerson: clientData.contact_person ?? "",
+        whatsapp: clientData.whatsapp ?? "",
+        email: clientData.email ?? "",
+        address: clientData.address ?? "",
+        notes: clientData.notes ?? "",
+      });
 
       setLoading(false);
     }
@@ -140,7 +165,7 @@ export default function EditClientPage() {
     event.preventDefault();
 
     if (!companyName.trim()) {
-      setErrorMessage("Nama perusahaan wajib diisi.");
+      setErrorMessage("Nama klien wajib diisi.");
       return;
     }
 
@@ -243,7 +268,7 @@ export default function EditClientPage() {
 
         <div className={fieldClass}>
           <label htmlFor="companyName" className={TEXT.label}>
-            Nama Perusahaan <span className="text-red-500">*</span>
+            Nama Klien <span className="text-red-500">*</span>
           </label>
           <input
             id="companyName"
@@ -251,7 +276,7 @@ export default function EditClientPage() {
             value={companyName}
             onChange={(event) => setCompanyName(event.target.value)}
             className={TEXT.input}
-            placeholder="Masukkan nama perusahaan"
+            placeholder="Masukkan nama klien"
             disabled={saving}
             maxLength={200}
             required
@@ -351,7 +376,7 @@ export default function EditClientPage() {
 
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || !hasChanges}
             className={TEXT.primaryButton}
           >
             {saving ? "Menyimpan..." : "Simpan"}

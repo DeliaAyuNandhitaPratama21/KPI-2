@@ -1,7 +1,7 @@
-
 "use client";
 
 import { usePathname } from "next/navigation";
+import NotificationBell from "./notification-bell";
 
 type DashboardTopbarProps = {
   name: string;
@@ -45,7 +45,6 @@ const pageInfo: Record<string, { title: string; subtitle: string }> = {
     title: "Log Aktivitas",
     subtitle: "Pantau riwayat aktivitas pengguna.",
   },
-
   "/dashboard/clients/archive": {
     title: "Arsip Klien",
     subtitle: "Lihat dan aktifkan kembali klien yang telah diarsipkan.",
@@ -86,46 +85,44 @@ const pageInfo: Record<string, { title: string; subtitle: string }> = {
     title: "Unggah File",
     subtitle: "Unggah file dan tentukan informasi file proyek.",
   },
+  "/dashboard/notifications": {
+    title: "Notifikasi",
+    subtitle: "Lihat seluruh pemberitahuan aktivitas proyek.",
+  },
 };
 
-export default function DashboardTopbar({
-  name,
-  role,
-}: DashboardTopbarProps) {
+export default function DashboardTopbar({ name, role }: DashboardTopbarProps) {
   const pathname = usePathname();
 
-  // Deteksi halaman laporan tugas
-  const isTaskReportsPage =
-    /^\/dashboard\/tasks\/[^/]+\/reports\/?$/.test(pathname);
+  const isTaskReportsPage = /^\/dashboard\/tasks\/[^/]+\/reports\/?$/.test(
+    pathname,
+  );
 
-  // Deteksi halaman edit dengan ID dinamis
-  const isEditClientPage =
-    /^\/dashboard\/clients\/[^/]+\/edit\/?$/.test(pathname);
+  const isEditClientPage = /^\/dashboard\/clients\/[^/]+\/edit\/?$/.test(
+    pathname,
+  );
 
-  const isEditProjectPage =
-    /^\/dashboard\/projects\/[^/]+\/edit\/?$/.test(pathname);
+  const isEditProjectPage = /^\/dashboard\/projects\/[^/]+\/edit\/?$/.test(
+    pathname,
+  );
 
-  const isEditTaskPage =
-    /^\/dashboard\/tasks\/[^/]+\/edit\/?$/.test(pathname);
+  const isEditTaskPage = /^\/dashboard\/tasks\/[^/]+\/edit\/?$/.test(pathname);
 
-  const isEditMilestonePage =
-    /^\/dashboard\/milestones\/[^/]+\/edit\/?$/.test(pathname);
+  const isEditMilestonePage = /^\/dashboard\/milestones\/[^/]+\/edit\/?$/.test(
+    pathname,
+  );
 
-  const isEditUserPage =
-    /^\/dashboard\/users\/[^/]+\/edit\/?$/.test(pathname);
+  const isEditUserPage = /^\/dashboard\/users\/[^/]+\/edit\/?$/.test(pathname);
 
-  const isEditUpdatePage =
-    /^\/dashboard\/updates\/[^/]+\/edit\/?$/.test(pathname);
+  const isEditUpdatePage = /^\/dashboard\/updates\/[^/]+\/edit\/?$/.test(
+    pathname,
+  );
 
-  const isEditFilePage =
-    /^\/dashboard\/files\/[^/]+\/edit\/?$/.test(pathname);
+  const isEditFilePage = /^\/dashboard\/files\/[^/]+\/edit\/?$/.test(pathname);
 
-  // Menentukan informasi halaman
   const matchedPath = Object.keys(pageInfo)
     .sort((a, b) => b.length - a.length)
-    .find(
-      (path) => pathname === path || pathname.startsWith(`${path}/`),
-    );
+    .find((path) => pathname === path || pathname.startsWith(`${path}/`));
 
   const currentPage = isTaskReportsPage
     ? {
@@ -150,14 +147,12 @@ export default function DashboardTopbar({
           : isEditMilestonePage
             ? {
                 title: "Edit Milestone",
-                subtitle:
-                  "Perbarui tahapan dan target penyelesaian proyek.",
+                subtitle: "Perbarui tahapan dan target penyelesaian proyek.",
               }
             : isEditUserPage
               ? {
                   title: "Edit Pengguna",
-                  subtitle:
-                    "Perbarui informasi akun dan hak akses pengguna.",
+                  subtitle: "Perbarui informasi akun dan hak akses pengguna.",
                 }
               : isEditUpdatePage
                 ? {
@@ -187,17 +182,19 @@ export default function DashboardTopbar({
           </p>
         </div>
 
-        {/* PROFIL USER */}
+        {/* NOTIFIKASI DAN PROFIL USER */}
         <div className="flex shrink-0 items-center gap-3 sm:gap-4">
+          {/* LONCENG NOTIFIKASI */}
+          <NotificationBell />
+
+          {/* PROFIL USER */}
           <div className="flex shrink-0 items-center gap-3">
             <div className="hidden text-right sm:block">
               <p className="max-w-[200px] truncate text-sm font-medium text-[#1f1e30]">
                 {name}
               </p>
 
-              <p className="text-xs font-normal text-[#777777]">
-                {role}
-              </p>
+              <p className="text-xs font-normal text-[#777777]">{role}</p>
             </div>
 
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1f1e30]">

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireRole } from "../../../auth/role-guard";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import PasswordInput, { SubmitButton } from "./password-input";
 
 type SearchParams = {
   error?: string;
@@ -27,7 +28,7 @@ export default async function CreateUserPage({
   const errorMessages: Record<string, string> = {
     invalid: "Mohon lengkapi semua data dengan benar.",
     password: "Password minimal harus 8 karakter.",
-    email: "Format alamat email tidak valid.",
+    email: "Format email tidak valid.",
     duplicate: "Email tersebut sudah terdaftar.",
     config: "Konfigurasi server belum lengkap.",
     create: "Akun pengguna gagal dibuat. Silakan coba kembali.",
@@ -45,7 +46,7 @@ export default async function CreateUserPage({
     const password = String(formData.get("password") || "");
     const role = String(formData.get("role") || "");
 
-    const allowedRoles = ["Admin", "Project Manager", "Staff"];
+    const allowedRoles = ["Project Manager", "Staff"];
 
     if (!name || !email || !password || !allowedRoles.includes(role)) {
       redirect("/dashboard/users/new?error=invalid");
@@ -161,10 +162,12 @@ export default async function CreateUserPage({
           </div>
         )}
 
+        {/* NAMA PENGGUNA */}
         <div className={fieldClass}>
           <label htmlFor="name" className={labelClass}>
             Nama Pengguna <span className="text-red-500">*</span>
           </label>
+
           <input
             id="name"
             name="name"
@@ -177,44 +180,42 @@ export default async function CreateUserPage({
           />
         </div>
 
+        {/* EMAIL */}
         <div className={fieldClass}>
           <label htmlFor="email" className={labelClass}>
-            Alamat Email <span className="text-red-500">*</span>
+            Email <span className="text-red-500">*</span>
           </label>
+
           <input
             id="email"
             name="email"
             type="email"
             required
             autoComplete="off"
-            placeholder="nama@email.com"
+            placeholder="Masukan email"
             className={inputClass}
           />
         </div>
 
+        {/* PASSWORD */}
         <div className={fieldClass}>
           <label htmlFor="password" className={labelClass}>
             Password <span className="text-red-500">*</span>
           </label>
-          <input
-            id="password"
-            name="password"
-            type="password"
-            required
-            minLength={8}
-            autoComplete="new-password"
-            placeholder="Minimal 8 karakter"
-            className={inputClass}
-          />
+
+          <PasswordInput inputClass={inputClass} />
+
           <p className="text-xs leading-5 text-[#777777]">
             Password minimal terdiri dari 8 karakter.
           </p>
         </div>
 
+        {/* HAK AKSES */}
         <div className={fieldClass}>
           <label htmlFor="role" className={labelClass}>
             Hak Akses <span className="text-red-500">*</span>
           </label>
+
           <div className="relative">
             <select
               id="role"
@@ -223,13 +224,13 @@ export default async function CreateUserPage({
               defaultValue=""
               className={`${inputClass} appearance-none pr-12`}
             >
-              <option value="" disabled>
+              <option value="" disabled hidden>
                 Pilih hak akses
               </option>
-              <option value="Admin">Administrator</option>
-              <option value="Project Manager">Manajer Proyek</option>
-              <option value="Staff">Staf</option>
+              <option value="Project Manager">Project Manager</option>
+              <option value="Staff">Staff</option>
             </select>
+
             <svg
               className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#777777]"
               viewBox="0 0 24 24"
@@ -245,6 +246,7 @@ export default async function CreateUserPage({
           </div>
         </div>
 
+        {/* TOMBOL */}
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <Link
             href="/dashboard/users"
@@ -253,12 +255,7 @@ export default async function CreateUserPage({
             Batal
           </Link>
 
-          <button
-            type="submit"
-            className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-4 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] sm:w-[130px]"
-          >
-            Tambah
-          </button>
+          <SubmitButton />
         </div>
       </form>
     </main>

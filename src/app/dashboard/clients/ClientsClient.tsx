@@ -41,14 +41,16 @@ export default function ClientsClient({
 
   const [searchInput, setSearchInput] = useState(search);
   const [success, setSuccess] = useState("");
-  const [awaitingRemovedClientId, setAwaitingRemovedClientId] = useState<string | null>(null);
+  const [awaitingRemovedClientId, setAwaitingRemovedClientId] = useState<
+    string | null
+  >(null);
   const [pendingSuccessMessage, setPendingSuccessMessage] = useState("");
   const [hiddenClientIds, setHiddenClientIds] = useState<string[]>([]);
   const [, startTransition] = useTransition();
 
   // Sembunyikan klien langsung setelah penghapusan berhasil.
   const visibleClients = clients.filter(
-    (client) => !hiddenClientIds.includes(String(client.id))
+    (client) => !hiddenClientIds.includes(String(client.id)),
   );
 
   // Notifikasi otomatis hilang setelah 3 detik.
@@ -115,7 +117,7 @@ export default function ClientsClient({
     if (!awaitingRemovedClientId) return;
 
     const clientStillExists = clients.some(
-      (client) => String(client.id) === awaitingRemovedClientId
+      (client) => String(client.id) === awaitingRemovedClientId,
     );
 
     if (clientStillExists) return;
@@ -248,41 +250,50 @@ export default function ClientsClient({
               href="/dashboard/clients/archive"
               className={TEXT.secondaryButton}
             >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <rect x="3" y="4" width="18" height="4" rx="1" />
-              <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8" />
-              <path d="M10 12h4" />
-            </svg>
+              <span
+                className="material-symbols-outlined inline-flex items-center justify-center leading-none"
+                aria-hidden="true"
+                style={{
+                  fontSize: "20px",
+                  fontWeight: 400,
+                  fontStyle: "normal",
+                  lineHeight: 1,
+                  letterSpacing: "normal",
+                  textTransform: "none",
+                  whiteSpace: "nowrap",
+                  wordWrap: "normal",
+                  direction: "ltr",
+                  fontFeatureSettings: '"liga"',
+                  WebkitFontSmoothing: "antialiased",
+                }}
+              >
+                archive
+              </span>
               Arsip
             </Link>
           )}
 
           {canDelete && (
             <Link href="/dashboard/clients/new" className={TEXT.primaryButton}>
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M12 5v14" />
-              <path d="M5 12h14" />
-            </svg>
+              <span
+                className="material-symbols-outlined inline-flex items-center justify-center leading-none"
+                aria-hidden="true"
+                style={{
+                  fontSize: "20px",
+                  fontWeight: 400,
+                  fontStyle: "normal",
+                  lineHeight: 1,
+                  letterSpacing: "normal",
+                  textTransform: "none",
+                  whiteSpace: "nowrap",
+                  wordWrap: "normal",
+                  direction: "ltr",
+                  fontFeatureSettings: '"liga"',
+                  WebkitFontSmoothing: "antialiased",
+                }}
+              >
+                add
+              </span>
               Tambah
             </Link>
           )}
@@ -304,15 +315,13 @@ export default function ClientsClient({
             <table className="w-full min-w-[800px]">
               <thead>
                 <tr className="border-b border-[#EEEEEE] bg-[#fafaf9] text-left text-xs font-semibold uppercase tracking-wide text-[#777777]">
-                  <th className="whitespace-nowrap px-6 py-4">
-                    Nama Perusahaan
-                  </th>
-                  <th className="whitespace-nowrap px-6 py-4">Nama Kontak</th>
-                  <th className="whitespace-nowrap px-6 py-4">
+                  <th className="whitespace-nowrap px-7 py-4">Nama Klien</th>
+                  <th className="whitespace-nowrap px-7 py-4">Nama Kontak</th>
+                  <th className="whitespace-nowrap px-7 py-4">
                     Nomor WhatsApp
                   </th>
-                  <th className="px-6 py-4">Alamat Email</th>
-                  <th className="px-6 py-4 text-center">Tindakan</th>
+                  <th className="px-7 py-4">Email</th>
+                  <th className="px-7 py-4 text-center">Tindakan</th>
                 </tr>
               </thead>
 
@@ -322,23 +331,25 @@ export default function ClientsClient({
                     key={client.id}
                     className="border-b border-[#EEEEEE] last:border-b-0"
                   >
-                    <td className={`px-6 py-4 ${TEXT.primary}`}>
+                    <td
+                      className={`whitespace-nowrap px-7 py-4 ${TEXT.primary}`}
+                    >
                       {client.company_name || "-"}
                     </td>
 
-                    <td className={`px-6 py-4 ${TEXT.secondary}`}>
+                    <td className={`px-7 py-4 ${TEXT.secondary}`}>
                       {client.contact_person || "-"}
                     </td>
 
-                    <td className={`px-6 py-4 ${TEXT.secondary}`}>
+                    <td className={`px-7 py-4 ${TEXT.secondary}`}>
                       {client.whatsapp || "-"}
                     </td>
 
-                    <td className={`px-6 py-4 ${TEXT.secondary}`}>
+                    <td className={`px-7 py-4 ${TEXT.secondary}`}>
                       {client.email || "-"}
                     </td>
 
-                    <td className="px-6 py-4">
+                    <td className="px-7 py-4">
                       <ClientActions
                         clientId={Number(client.id)}
                         companyName={client.company_name || "Klien"}
@@ -361,7 +372,9 @@ export default function ClientsClient({
                             ...current,
                             String(client.id),
                           ]);
-                          setPendingSuccessMessage("Klien berhasil diarsipkan.");
+                          setPendingSuccessMessage(
+                            "Klien berhasil diarsipkan.",
+                          );
                           setAwaitingRemovedClientId(String(client.id));
                           startTransition(() => {
                             router.refresh();
@@ -375,7 +388,7 @@ export default function ClientsClient({
             </table>
           </div>
         ) : (
-          <div className="px-5 py-13 text-center">
+          <div className="min-h-[254px] flex flex-col items-center justify-center px-5 py-13 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#F1FFCC]">
               <ClientIcon />
             </div>

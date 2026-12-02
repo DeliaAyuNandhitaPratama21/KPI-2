@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState } from "react";
@@ -73,7 +72,7 @@ export default function ClientActions({
       onArchived();
     } catch (error) {
       setErrorMessage(
-        error instanceof Error ? error.message : "Gagal mengarsipkan klien."
+        error instanceof Error ? error.message : "Gagal mengarsipkan klien.",
       );
     } finally {
       setArchiving(false);
@@ -100,13 +99,13 @@ export default function ClientActions({
 
       if (projectError) {
         throw new Error(
-          "Gagal memeriksa proyek milik klien. Silakan coba lagi."
+          "Gagal memeriksa proyek milik klien. Silakan coba lagi.",
         );
       }
 
       if ((count ?? 0) > 0) {
         throw new Error(
-          "Klien tidak bisa dihapus karena masih memiliki proyek. Arsipkan klien jika sudah tidak aktif."
+          "Klien tidak bisa dihapus karena masih memiliki proyek. Arsipkan klien jika sudah tidak aktif.",
         );
       }
 
@@ -121,7 +120,7 @@ export default function ClientActions({
         console.error("Gagal menghapus klien:", error);
 
         throw new Error(
-          "Klien gagal dihapus. Periksa hak akses atau relasi data klien."
+          "Klien gagal dihapus. Periksa hak akses atau relasi data klien.",
         );
       }
 
@@ -150,7 +149,7 @@ export default function ClientActions({
       setErrorMessage(
         error instanceof Error
           ? error.message
-          : "Terjadi kesalahan saat menghapus klien."
+          : "Terjadi kesalahan saat menghapus klien.",
       );
     } finally {
       setDeleting(false);
@@ -228,40 +227,51 @@ export default function ClientActions({
             className="w-full max-w-sm rounded-2xl border border-[#EEEEEE] bg-white p-6 shadow-[0_20px_60px_rgba(0,0,0,0.18)]"
           >
             {/* IKON */}
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F1FFCC]">
+            <div
+              className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl ${
+                isArchive ? "bg-[#F1FFCC]" : "bg-[#fce2d3]"
+              }`}
+            >
               {isArchive ? (
-                <svg
-                  width="27"
-                  height="27"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#1f1e30"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                <span
+                  className="material-symbols-outlined"
                   aria-hidden="true"
+                  style={{
+                    fontSize: "28px",
+                    fontWeight: 400,
+                    fontStyle: "normal",
+                    lineHeight: 1,
+                    letterSpacing: "normal",
+                    textTransform: "none",
+                    whiteSpace: "nowrap",
+                    wordWrap: "normal",
+                    direction: "ltr",
+                    fontFeatureSettings: '"liga"',
+                    WebkitFontSmoothing: "antialiased",
+                  }}
                 >
-                  <rect x="3" y="4" width="18" height="4" rx="1" />
-                  <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8" />
-                  <path d="M10 12h4" />
-                </svg>
+                  archive
+                </span>
               ) : (
-                <svg
-                  width="27"
-                  height="27"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#1f1e30"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                <span
+                  className="material-symbols-outlined"
                   aria-hidden="true"
+                  style={{
+                    fontSize: "28px",
+                    fontWeight: 400,
+                    fontStyle: "normal",
+                    lineHeight: 1,
+                    letterSpacing: "normal",
+                    textTransform: "none",
+                    whiteSpace: "nowrap",
+                    wordWrap: "normal",
+                    direction: "ltr",
+                    fontFeatureSettings: '"liga"',
+                    WebkitFontSmoothing: "antialiased",
+                  }}
                 >
-                  <path d="M3 6h18" />
-                  <path d="M8 6V4h8v2" />
-                  <path d="m19 6-1 14H6L5 6" />
-                  <path d="M10 11v5M14 11v5" />
-                </svg>
+                  delete
+                </span>
               )}
             </div>
 
@@ -332,8 +342,8 @@ export default function ClientActions({
                     ? "Mengarsipkan..."
                     : "Menghapus..."
                   : isArchive
-                    ? "Ya, Arsipkan"
-                    : "Ya, Hapus"}
+                    ? "Arsipkan"
+                    : "Hapus"}
               </button>
             </div>
           </div>

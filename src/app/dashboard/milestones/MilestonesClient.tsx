@@ -72,22 +72,20 @@ function getStatusStyle(status: string | null) {
       normalized,
     )
   ) {
-    return "bg-[#f1ffcc] text-[#1f1e30]";
+    return "bg-[#E8F5C8] text-[#1f1e30]";
   }
 
   if (["ditunda", "postponed", "on hold"].includes(normalized)) {
     return "bg-[#feefd2] text-[#1f1e30]";
   }
 
-  if (["revisi", "revision", "revised"].includes(normalized)) {
+  if (
+    ["pending", "not started", "belum dimulai", "menunggu"].includes(normalized)
+  ) {
     return "bg-[#e2def7] text-[#1f1e30]";
   }
 
-  if (["terhambat", "blocked", "overdue"].includes(normalized)) {
-    return "bg-[#fce2d3] text-[#1f1e30]";
-  }
-
-  return "bg-[#ffffc2] text-[#1f1e30]";
+  return "bg-[#e2def7] text-[#1f1e30]";
 }
 
 function getCompletedCount(items: MilestoneRow[]) {
@@ -232,10 +230,8 @@ function DeadlineDisplay({
   );
 }
 
-function getProjectIcon(index: number) {
-  const icons = ["business", "shopping_cart", "laptop_mac", "school"];
-
-  return icons[index % icons.length];
+function getProjectIcon(_index: number) {
+  return "business";
 }
 
 export default function MilestonesClient({
@@ -260,6 +256,9 @@ export default function MilestonesClient({
   const [searchInput, setSearchInput] = useState(search);
   const [expandedProjects, setExpandedProjects] = useState<string[]>([]);
   const [loadingId, setLoadingId] = useState<string | null>(null);
+  const [visibilityTarget, setVisibilityTarget] = useState<MilestoneRow | null>(
+    null,
+  );
   const [deleteTarget, setDeleteTarget] = useState<MilestoneRow | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [success, setSuccess] = useState("");
@@ -484,18 +483,18 @@ export default function MilestonesClient({
     );
   };
 
-  // UBAH VISIBILITAS MILESTONE.
-  const toggleVisibility = async (milestone: MilestoneRow) => {
+  // BUKA POPUP KONFIRMASI VISIBILITAS MILESTONE.
+  const toggleVisibility = (milestone: MilestoneRow) => {
     if (isStaff || loadingId === milestone.id) return;
+    setVisibilityTarget(milestone);
+  };
 
-    const confirmed = window.confirm(
-      `Yakin ingin ${
-        milestone.client_visible ? "menyembunyikan" : "menampilkan"
-      } milestone ini kepada client?`,
-    );
+  // KONFIRMASI UBAH VISIBILITAS MILESTONE.
+  const confirmVisibilityToggle = async () => {
+    if (!visibilityTarget || isStaff || loadingId === visibilityTarget.id)
+      return;
 
-    if (!confirmed) return;
-
+    const milestone = visibilityTarget;
     setLoadingId(milestone.id);
 
     try {
@@ -508,12 +507,12 @@ export default function MilestonesClient({
         .select("id")
         .maybeSingle();
 
-      if (error) {
-        throw error;
-      }
+      if (error) throw error;
 
       if (!data) {
-        throw new Error("Milestone tidak ditemukan atau tidak memiliki izin untuk diubah.");
+        throw new Error(
+          "Milestone tidak ditemukan atau tidak memiliki izin untuk diubah.",
+        );
       }
 
       setMilestones((current) =>
@@ -532,7 +531,8 @@ export default function MilestonesClient({
         ),
       );
 
-      setSuccess(
+      setVisibilityTarget(null);
+      setPendingSuccessMessage(
         newVisibility
           ? "Milestone berhasil ditampilkan kepada client."
           : "Milestone berhasil disembunyikan dari client.",
@@ -574,7 +574,9 @@ export default function MilestonesClient({
       }
 
       if (!data) {
-        throw new Error("Milestone tidak ditemukan atau tidak memiliki izin untuk dihapus.");
+        throw new Error(
+          "Milestone tidak ditemukan atau tidak memiliki izin untuk dihapus.",
+        );
       }
 
       setMilestones((current) =>
@@ -642,7 +644,7 @@ export default function MilestonesClient({
             type="search"
             value={searchInput}
             onChange={(event) => setSearchInput(event.target.value)}
-            placeholder="Cari milestone..."
+            placeholder="Cari proyek, milestone..."
             className="w-full min-w-0 bg-transparent text-sm text-[#1f1e30] outline-none placeholder:text-[#999999] [appearance:none] [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
           />
 
@@ -721,7 +723,9 @@ export default function MilestonesClient({
           <div className={projects.length > 0 ? "space-y-4 p-4" : ""}>
             {projects.length > 0 ? (
               projects.map((project) => {
-                const isExpanded = expandedProjects.includes(String(project.id));
+                const isExpanded = expandedProjects.includes(
+                  String(project.id),
+                );
 
                 // Statistik dihitung dari seluruh milestone proyek.
                 const totalMilestones = project.allMilestones.length;
@@ -750,7 +754,7 @@ export default function MilestonesClient({
                         </div>
 
                         <div className="min-w-0">
-                          <h2 className="truncate text-base font-semibold text-[#1f1e30]">
+                          <h2 className="line-clamp-2 break-words text-sm font-semibold text-[#1f1e30]">
                             {project.name}
                           </h2>
 
@@ -782,10 +786,8 @@ export default function MilestonesClient({
                           </div>
                         </div>
 
-                        <div className="hidden h-10 w-px shrink-0 bg-[#EEEEEE] sm:block" />
-
                         {/* DEADLINE */}
-                        <div className="flex min-w-[145px] flex-1 items-center gap-3 sm:flex-none">
+                        <div className="ml-3 flex min-w-[145px] flex-1 items-center gap-3 sm:flex-none">
                           <CalendarIcon />
 
                           <div>
@@ -814,16 +816,17 @@ export default function MilestonesClient({
                         <div className="w-full overflow-x-auto scrollbar-thin scrollbar-thumb-[#D6D3D1] scrollbar-track-transparent hover:scrollbar-thumb-[#A8A8A8]">
                           <table
                             className={`w-full ${
-                              isStaff ? "min-w-[1050px]" : "min-w-[1150px]"
-                            } border-collapse text-left`}
+                              isStaff ? "min-w-[1050px]" : "min-w-[1050px]"
+                            } table-auto border-collapse text-left`}
                           >
                             <thead>
                               <tr className="border-b border-[#EEEEEE] bg-[#fafaf9] text-xs font-medium uppercase tracking-wide text-[#777777]">
                                 <th className="px-7 py-4">No</th>
                                 <th className="px-7 py-4">Milestone</th>
-                                <th className="whitespace-nowrap px-7 py-4">PIC</th>
                                 <th className="px-7 py-4">Status</th>
-                                <th className="px-7 py-4">Tenggat Waktu</th>
+                                <th className="whitespace-nowrap px-7 py-4">
+                                  Tenggat Waktu
+                                </th>
                                 <th className="whitespace-nowrap px-7 py-4">
                                   Visibilitas
                                 </th>
@@ -857,25 +860,6 @@ export default function MilestonesClient({
                                     )}
                                   </td>
 
-                                  {/* PIC PROYEK */}
-                                  <td className="px-7 py-4 align-middle">
-                                    <div className="min-w-[110px]">
-                                      <p className="whitespace-nowrap text-sm font-medium text-[#1f1e30]">
-                                        {(() => {
-                                          const pic = milestone.projects?.pic;
-                                          const person = Array.isArray(pic) ? pic[0] : pic;
-                                          return person?.name || "-";
-                                        })()}
-                                      </p>
-                                      <p className="mt-1 text-xs text-[#777777]">
-                                        {(() => {
-                                          const pic = milestone.projects?.pic;
-                                          const person = Array.isArray(pic) ? pic[0] : pic;
-                                          return person?.role || "-";
-                                        })()}
-                                      </p>
-                                    </div>
-                                  </td>
 
                                   {/* STATUS */}
                                   <td className="px-7 py-4">
@@ -901,36 +885,48 @@ export default function MilestonesClient({
                                     <div className="flex min-h-full items-center">
                                       {isStaff ? (
                                         <span
-                                          className={`inline-flex items-center justify-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium text-[#1f1e30] ${
+                                          className={`inline-flex items-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium ${
                                             milestone.client_visible
-                                              ? "bg-[#f1ffcc]"
-                                              : "bg-[#F5F5F4]"
+                                              ? "bg-[#E8F5C8] text-[#1f1e30]"
+                                              : "bg-[#F5F5F4] text-[#777777]"
                                           }`}
                                         >
-                                          {milestone.client_visible ? "Klien" : "Internal"}
+                                          {milestone.client_visible
+                                            ? "Klien"
+                                            : "Internal"}
                                         </span>
                                       ) : (
                                         <button
                                           type="button"
                                           role="switch"
-                                          aria-checked={milestone.client_visible}
+                                          aria-checked={
+                                            milestone.client_visible
+                                          }
                                           disabled={loadingId === milestone.id}
-                                          onClick={() => toggleVisibility(milestone)}
+                                          onClick={() =>
+                                            toggleVisibility(milestone)
+                                          }
                                           className="inline-flex items-center gap-2.5 disabled:cursor-wait"
                                         >
                                           <span
                                             className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                                              milestone.client_visible ? "bg-[#B7FE1A]" : "bg-[#D4D4D4]"
+                                              milestone.client_visible
+                                                ? "bg-[#B7FE1A]"
+                                                : "bg-[#D4D4D4]"
                                             } ${loadingId === milestone.id ? "opacity-50" : ""}`}
                                           >
                                             <span
                                               className={`absolute h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-transform ${
-                                                milestone.client_visible ? "translate-x-[23px]" : "translate-x-[3px]"
+                                                milestone.client_visible
+                                                  ? "translate-x-[23px]"
+                                                  : "translate-x-[3px]"
                                               }`}
                                             />
                                           </span>
                                           <span className="text-xs font-medium text-[#555563]">
-                                            {milestone.client_visible ? "Klien" : "Internal"}
+                                            {milestone.client_visible
+                                              ? "Klien"
+                                              : "Internal"}
                                           </span>
                                         </button>
                                       )}
@@ -973,11 +969,7 @@ export default function MilestonesClient({
                 );
               })
             ) : (
-              <div
-                className={`flex flex-col items-center justify-center px-5 py-13 text-center ${
-                  isStaff ? "min-h-[254px]" : ""
-                }`}
-              >
+              <div className="flex min-h-[254px] flex-col items-center justify-center px-5 py-13 text-center">
                 <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#F1FFCC]">
                   <span
                     className="material-symbols-outlined text-[#1f1e30]"
@@ -1017,6 +1009,78 @@ export default function MilestonesClient({
         )}
       </section>
 
+      {/* POPUP KONFIRMASI VISIBILITAS MILESTONE */}
+      {visibilityTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 py-6 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (
+              event.target === event.currentTarget &&
+              loadingId !== visibilityTarget.id
+            ) {
+              setVisibilityTarget(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="visibility-milestone-title"
+            className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl sm:p-7"
+          >
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f1ffcc] text-[#1f1e30]">
+              <span className="material-symbols-outlined text-[28px]">
+                {visibilityTarget.client_visible
+                  ? "visibility_off"
+                  : "visibility"}
+              </span>
+            </div>
+
+            <div className="mt-5 text-center">
+              <h2
+                id="visibility-milestone-title"
+                className="text-lg font-semibold text-[#1f1e30]"
+              >
+                {visibilityTarget.client_visible
+                  ? "Sembunyikan Milestone?"
+                  : "Tampilkan Milestone kepada Klien?"}
+              </h2>
+              <p className="mx-auto mt-3 w-full max-w-[300px] text-center text-sm leading-6 text-[#777777] [text-wrap:balance]">
+                {visibilityTarget.client_visible
+                  ? "Milestone ini tidak akan dapat dilihat klien lagi dan hanya tersedia untuk tim internal."
+                  : "Klien dapat melihat milestone ini melalui halaman proyek publik."}
+              </p>
+              <p className="mt-3 break-words text-sm font-semibold text-[#1f1e30] [overflow-wrap:anywhere]">
+                “{visibilityTarget.name}”
+              </p>
+            </div>
+
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-center">
+              <button
+                type="button"
+                onClick={() => setVisibilityTarget(null)}
+                disabled={loadingId === visibilityTarget.id}
+                className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[#1f1e30] px-5 text-sm font-normal text-white transition-colors hover:bg-[#333247] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={loadingId === visibilityTarget.id}
+                onClick={confirmVisibilityToggle}
+                className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[#B7FE1A] px-5 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
+              >
+                {loadingId === visibilityTarget.id
+                  ? "Memproses..."
+                  : visibilityTarget.client_visible
+                    ? "Sembunyikan"
+                    : "Tampilkan"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* POPUP KONFIRMASI HAPUS MILESTONE */}
       {deleteTarget && canDeleteMilestone(deleteTarget) && (
         <div
@@ -1035,23 +1099,26 @@ export default function MilestonesClient({
             aria-describedby="delete-milestone-description"
             className="w-full max-w-sm rounded-2xl border border-[#EEEEEE] bg-white p-6 shadow-[0_20px_60px_rgba(0,0,0,0.18)]"
           >
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F1FFCC]">
-              <svg
-                width="27"
-                height="27"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="#1f1e30"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#fce2d3] text-[#1f1e30]">
+              <span
+                className="material-symbols-outlined"
                 aria-hidden="true"
+                style={{
+                  fontSize: "28px",
+                  fontWeight: 400,
+                  fontStyle: "normal",
+                  lineHeight: 1,
+                  letterSpacing: "normal",
+                  textTransform: "none",
+                  whiteSpace: "nowrap",
+                  wordWrap: "normal",
+                  direction: "ltr",
+                  fontFeatureSettings: '"liga"',
+                  WebkitFontSmoothing: "antialiased",
+                }}
               >
-                <path d="M3 6h18" />
-                <path d="M8 6V4h8v2" />
-                <path d="m19 6-1 14H6L5 6" />
-                <path d="M10 11v5M14 11v5" />
-              </svg>
+                delete
+              </span>
             </div>
 
             <div className="mt-5 text-center">
@@ -1102,7 +1169,7 @@ export default function MilestonesClient({
                 disabled={Boolean(loadingId)}
                 className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[#B7FE1A] px-4 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-60 sm:w-[130px]"
               >
-                {loadingId ? "Menghapus..." : "Ya, Hapus"}
+                {loadingId ? "Menghapus..." : "Hapus"}
               </button>
             </div>
           </div>

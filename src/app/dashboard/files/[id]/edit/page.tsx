@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  ChangeEvent,
-  FormEvent,
-  useEffect,
-  useState,
-} from "react";
+import { ChangeEvent, FormEvent, useEffect, useState } from "react";
 import type { SelectHTMLAttributes } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -40,7 +35,7 @@ const TEXT = {
   input:
     "h-[54px] w-full rounded-xl border border-[#EEEEEE] bg-white px-4 text-sm text-[#1f1e30] outline-none transition-colors placeholder:text-[#999999] focus:border-[#1f1e30] disabled:cursor-not-allowed disabled:opacity-50",
   primaryButton:
-    "inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-4 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[150px]",
+    "inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-4 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]",
   secondaryButton:
     "inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#1f1e30] px-4 text-sm font-normal text-white transition-colors hover:bg-[#333247] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]",
 };
@@ -158,7 +153,7 @@ export default function EditFilePage() {
         if (
           profileError ||
           !profile ||
-          !["Admin", "Project Manager"].includes(profile.role)
+          !["Admin", "Project Manager", "Staff"].includes(profile.role)
         ) {
           router.replace("/dashboard/files");
           return;
@@ -351,9 +346,14 @@ export default function EditFilePage() {
       if (
         profileError ||
         !profile ||
-        !["Admin", "Project Manager"].includes(profile.role)
+        !["Admin", "Project Manager", "Staff"].includes(profile.role)
       ) {
         throw new Error("Kamu tidak memiliki izin untuk mengedit file.");
+      }
+
+      // Staff hanya boleh mengganti file yang diunggah oleh akunnya sendiri.
+      if (profile.role === "Staff" && record.uploaded_by !== user.id) {
+        throw new Error("Kamu hanya dapat mengedit file yang kamu unggah sendiri.");
       }
 
       const { data: selectedProject, error: projectError } = await supabase
@@ -367,10 +367,7 @@ export default function EditFilePage() {
       const keepingArchivedProject =
         String(projectId) === String(record.project_id);
 
-      if (
-        projectError ||
-        (!selectedProject && !keepingArchivedProject)
-      ) {
+      if (projectError || (!selectedProject && !keepingArchivedProject)) {
         throw new Error(
           "Proyek tidak ditemukan, sudah diarsipkan, atau kamu tidak memiliki akses.",
         );
@@ -411,8 +408,7 @@ export default function EditFilePage() {
           .upload(filePath, replacementFile, {
             cacheControl: "3600",
             upsert: false,
-            contentType:
-              replacementFile.type || "application/octet-stream",
+            contentType: replacementFile.type || "application/octet-stream",
           });
 
         if (uploadError) {
@@ -422,22 +418,32 @@ export default function EditFilePage() {
         newStoragePath = filePath;
         nextStoragePath = filePath;
         nextFileName = replacementFile.name;
-        nextMimeType =
-          replacementFile.type || "application/octet-stream";
+        nextMimeType = replacementFile.type || "application/octet-stream";
         nextFileSize = replacementFile.size;
       }
 
+      const fileUpdate =
+        profile.role === "Staff"
+          ? {
+              // Staff hanya mengganti file; proyek, tugas, dan visibilitas tetap.
+              file_name: nextFileName,
+              storage_path: nextStoragePath,
+              mime_type: nextMimeType,
+              file_size: nextFileSize,
+            }
+          : {
+              project_id: projectId,
+              task_id: taskId || null,
+              file_name: nextFileName,
+              storage_path: nextStoragePath,
+              mime_type: nextMimeType,
+              file_size: nextFileSize,
+              client_visible: clientVisible,
+            };
+
       const { data: updatedFile, error: updateError } = await supabase
         .from("files")
-        .update({
-          project_id: projectId,
-          task_id: taskId || null,
-          file_name: nextFileName,
-          storage_path: nextStoragePath,
-          mime_type: nextMimeType,
-          file_size: nextFileSize,
-          client_visible: clientVisible,
-        })
+        .update(fileUpdate)
         .eq("id", record.id)
         .select("id")
         .maybeSingle();
@@ -518,11 +524,17 @@ export default function EditFilePage() {
     }
   }
 
-  const selectedTask = tasks.find(
-    (task) => String(task.id) === String(taskId),
-  );
+  const selectedTask = tasks.find((task) => String(task.id) === String(taskId));
 
-  const isDisabled = loadingPage || saving || !record;
+  const hasChanges =
+    !!record &&
+    (String(projectId) !== String(record.project_id) ||
+      (taskId || "") !== (record.task_id ? String(record.task_id) : "") ||
+      Boolean(replacementFile) ||
+      clientVisible !== Boolean(record.client_visible));
+
+  const isFormDisabled = loadingPage || saving || !record;
+  const isDisabled = isFormDisabled || !hasChanges;
 
   return (
     <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
@@ -558,7 +570,7 @@ export default function EditFilePage() {
             value={projectId}
             onChange={(event) => handleProjectChange(event.target.value)}
             required
-            disabled={isDisabled || role === "Staff"}
+            disabled={isFormDisabled || role === "Staff"}
           >
             <option value="" disabled>
               {loadingPage
@@ -586,7 +598,9 @@ export default function EditFilePage() {
             id="task"
             value={taskId}
             onChange={(event) => handleTaskChange(event.target.value)}
-            disabled={isDisabled || loadingTasks || !projectId || role === "Staff"}
+            disabled={
+              isFormDisabled || loadingTasks || !projectId || role === "Staff"
+            }
           >
             <option value="">
               {loadingTasks
@@ -616,7 +630,7 @@ export default function EditFilePage() {
             <label
               htmlFor="file"
               className={`inline-flex h-11 items-center justify-center rounded-xl !bg-[#B7FE1A] px-4 text-sm font-medium text-[#1f1e30] transition-colors hover:!bg-[#a8ed12] ${
-                isDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
+                isFormDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
               }`}
             >
               Pilih File Baru
@@ -632,7 +646,7 @@ export default function EditFilePage() {
               id="file"
               type="file"
               onChange={handleFileChange}
-              disabled={isDisabled}
+              disabled={isFormDisabled}
               className="hidden"
             />
           </div>
@@ -679,7 +693,7 @@ export default function EditFilePage() {
               type="checkbox"
               checked={clientVisible}
               onChange={(event) => setClientVisible(event.target.checked)}
-              disabled={isDisabled}
+              disabled={isFormDisabled}
               className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#B7FE1A] disabled:cursor-not-allowed"
             />
 
@@ -692,7 +706,8 @@ export default function EditFilePage() {
               </label>
 
               <p className="mt-1 text-sm leading-6 text-[#777777]">
-                Jika diaktifkan, file dapat dilihat oleh klien melalui halaman proyek publik.
+                Jika diaktifkan, file dapat dilihat oleh klien melalui halaman
+                proyek publik.
               </p>
             </div>
           </div>
@@ -746,11 +761,7 @@ export default function EditFilePage() {
             disabled={isDisabled || loadingTasks}
             className={TEXT.primaryButton}
           >
-            {loadingPage
-              ? "Memuat..."
-              : saving
-                ? "Menyimpan..."
-                : "Simpan"}
+            {loadingPage ? "Memuat..." : saving ? "Menyimpan..." : "Simpan"}
           </button>
         </div>
       </form>

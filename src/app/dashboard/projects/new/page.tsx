@@ -1,4 +1,3 @@
-
 "use client";
 
 import { FormEvent, useEffect, useState, SelectHTMLAttributes } from "react";
@@ -124,6 +123,7 @@ export default function NewProjectPage() {
   const [startDate, setStartDate] = useState("");
   const [deadline, setDeadline] = useState("");
   const [statusId, setStatusId] = useState("");
+  const [publicVisibility, setPublicVisibility] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -159,7 +159,7 @@ export default function NewProjectPage() {
 
         const role = String(profile?.role || "").trim();
 
-        if (!["Admin", "Project Manager"].includes(role)) {
+        if (role !== "Admin") {
           router.replace("/dashboard");
           return;
         }
@@ -207,11 +207,6 @@ export default function NewProjectPage() {
         setProjectManagers(managersResult.data || []);
         setStaffUsers(staffResult.data || []);
         setStatuses(loadedStatuses);
-
-        // Jika pembuat adalah PM, otomatis dirinya menjadi PM proyek.
-        if (role === "Project Manager") {
-          setPicId(user.id);
-        }
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -275,6 +270,7 @@ export default function NewProjectPage() {
       }
 
       if (
+        userRole === "Project Manager" &&
         selectedStaffIds.some(
           (id) => !staffUsers.some((staff) => staff.id === id),
         )
@@ -296,7 +292,8 @@ export default function NewProjectPage() {
           pic_id: finalPicId,
 
           // Staff pertama yang dipilih menjadi PIC Staff utama.
-          pic: selectedStaffIds[0] || null,
+          pic:
+            userRole === "Project Manager" ? selectedStaffIds[0] || null : null,
 
           created_by: user.id,
           start_date: startDate || null,
@@ -304,7 +301,7 @@ export default function NewProjectPage() {
           status_id: Number(statusId),
           progress: 0,
           public_token: publicToken,
-          public_visibility: true,
+          public_visibility: publicVisibility,
         })
         .select("id")
         .single();
@@ -312,7 +309,7 @@ export default function NewProjectPage() {
       if (insertError) throw new Error(insertError.message);
 
       // Simpan seluruh Staff terpilih sebagai anggota proyek.
-      if (selectedStaffIds.length > 0) {
+      if (userRole === "Project Manager" && selectedStaffIds.length > 0) {
         const members = selectedStaffIds.map((staffId) => ({
           project_id: newProject.id,
           user_id: staffId,
@@ -359,7 +356,7 @@ export default function NewProjectPage() {
         {/* KLIEN */}
         <div className={fieldClass}>
           <label htmlFor="client" className={TEXT.label}>
-            Klien <span className="text-red-500">*</span>
+            Nama Klien <span className="text-red-500">*</span>
           </label>
 
           <CustomSelect
@@ -418,11 +415,21 @@ export default function NewProjectPage() {
             <option value="" disabled hidden>
               Pilih jenis proyek
             </option>
-            <option value="Website">Website</option>
-            <option value="Landing Page">Landing Page</option>
-            <option value="E-Commerce">E-Commerce</option>
             <option value="Company Profile">Company Profile</option>
-            <option value="Web Application">Aplikasi Web</option>
+            <option value="E-Commerce">E-Commerce</option>
+            <option value="Landing Page">Landing Page</option>
+            <option value="Portfolio">Portfolio</option>
+            <option value="Blog">Blog</option>
+            <option value="News Portal">News Portal</option>
+            <option value="Education">Education</option>
+            <option value="Marketplace">Marketplace</option>
+            <option value="Booking">Booking</option>
+            <option value="Foundation">Foundation</option>
+            <option value="Organization">Organization</option>
+            <option value="Membership">Membership</option>
+            <option value="Personal">Personal</option>
+            <option value="Event">Event</option>
+            <option value="Custom Website">Custom Website</option>
           </CustomSelect>
         </div>
 
@@ -456,7 +463,7 @@ export default function NewProjectPage() {
               required
               disabled={loading || saving}
             >
-              <option value="" disabled>
+              <option value="" disabled hidden>
                 Pilih Project Manager
               </option>
               {projectManagers.map((manager) => (
@@ -465,55 +472,61 @@ export default function NewProjectPage() {
                 </option>
               ))}
             </CustomSelect>
+            <p className="text-xs leading-5 text-[#999999]">
+              Project Manager bertanggung jawab mengelola proyek dan membagi
+              tugas kepada Staff.
+            </p>
           </div>
         )}
 
-        {/* ANGGOTA STAFF */}
-        <div className={fieldClass}>
-          <label className={TEXT.label}>Anggota Staff</label>
+        {/* ANGGOTA STAFF - hanya untuk PM */}
+        {userRole === "Project Manager" && (
+          <div className={fieldClass}>
+            <label className={TEXT.label}>Anggota Staff</label>
 
-          <div className="rounded-xl border border-[#EEEEEE] bg-white p-4">
-            {staffUsers.length === 0 ? (
-              <p className="text-sm text-[#999999]">
-                Belum ada Staff yang tersedia.
-              </p>
-            ) : (
-              <div className="flex flex-col gap-3">
-                {staffUsers.map((staff) => {
-                  const checked = selectedStaffIds.includes(staff.id);
+            <div className="rounded-xl border border-[#EEEEEE] bg-white p-4">
+              {staffUsers.length === 0 ? (
+                <p className="text-sm text-[#999999]">
+                  Belum ada Staff yang tersedia.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {staffUsers.map((staff) => {
+                    const checked = selectedStaffIds.includes(staff.id);
 
-                  return (
-                    <label
-                      key={staff.id}
-                      className="flex cursor-pointer items-center gap-3 text-sm text-[#1f1e30]"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={loading || saving}
-                        onChange={(e) => {
-                          setSelectedStaffIds((current) =>
-                            e.target.checked
-                              ? [...current, staff.id]
-                              : current.filter((id) => id !== staff.id),
-                          );
-                        }}
-                        className="h-4 w-4 accent-[#B7FE1A]"
-                      />
+                    return (
+                      <label
+                        key={staff.id}
+                        className="flex cursor-pointer items-center gap-3 text-sm text-[#1f1e30]"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={loading || saving}
+                          onChange={(e) => {
+                            setSelectedStaffIds((current) =>
+                              e.target.checked
+                                ? [...current, staff.id]
+                                : current.filter((id) => id !== staff.id),
+                            );
+                          }}
+                          className="h-4 w-4 accent-[#B7FE1A]"
+                        />
 
-                      {staff.name}
-                    </label>
-                  );
-                })}
-              </div>
-            )}
+                        {staff.name}
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <p className="text-xs leading-5 text-[#999999]">
+              Pilih Staff yang akan terlibat dalam proyek dan menerima tugas
+              dari PM.
+            </p>
           </div>
-
-          <p className="text-xs leading-5 text-[#999999]">
-            Pilih satu atau lebih Staff yang akan menjadi anggota proyek.
-            Staff pertama yang dipilih menjadi PIC Staff utama.
-          </p>
-        </div>
+        )}
 
         {/* TANGGAL */}
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
@@ -593,6 +606,30 @@ export default function NewProjectPage() {
           </CustomSelect>
         </div>
 
+        {/* VISIBILITAS PROYEK */}
+        <div className="flex items-start gap-3 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] p-4">
+          <input
+            id="publicVisibility"
+            type="checkbox"
+            checked={publicVisibility}
+            onChange={(e) => setPublicVisibility(e.target.checked)}
+            disabled={saving}
+            className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#B7FE1A] disabled:cursor-not-allowed"
+          />
+          <div>
+            <label
+              htmlFor="publicVisibility"
+              className="cursor-pointer text-sm font-medium text-[#1f1e30]"
+            >
+              Tampilkan kepada Klien
+            </label>
+            <p className="mt-1 text-sm leading-6 text-[#777777]">
+              Aktifkan agar halaman publik proyek dapat diakses oleh klien untuk
+              memantau perkembangan proyek.
+            </p>
+          </div>
+        </div>
+
         {/* TAUTAN PEMANTAUAN KLIEN */}
         <div className="flex items-start gap-3 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] p-4">
           <div className="flex flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#f1ffcc] text-[#1f1e30]">
@@ -616,8 +653,9 @@ export default function NewProjectPage() {
               Tautan Pemantauan Klien
             </p>
             <p className="mt-1 text-sm leading-6 text-[#777777]">
-              Tautan publik dibuat otomatis agar klien dapat memantau proyek.
-              Visibilitas informasi dapat diatur setelah proyek dibuat.
+              Tautan pemantauan klien tersedia di halaman Daftar Proyek. Anda
+              dapat membuka tautan atau menyalinnya melalui tombol Buka dan
+              Copy.
             </p>
           </div>
         </div>
@@ -634,14 +672,7 @@ export default function NewProjectPage() {
           </button>
           <button
             type="submit"
-            disabled={
-              loading ||
-              saving ||
-              clients.length === 0 ||
-              statuses.length === 0 ||
-              !statusId ||
-              (userRole === "Admin" && !picId)
-            }
+            disabled={saving}
             className={TEXT.primaryButton}
           >
             {saving ? "Menyimpan..." : "Tambah"}
