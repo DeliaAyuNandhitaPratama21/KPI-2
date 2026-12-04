@@ -435,8 +435,31 @@ export default async function DashboardPage() {
   })();
 
   // TREN PROYEK BULANAN
+  // Batasi data yang diambil hanya dari awal bulan enam bulan terakhir.
+  const jakartaMonthParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date());
+
+  const currentYear = Number(
+    jakartaMonthParts.find((part) => part.type === "year")?.value,
+  );
+
+  const currentMonth = Number(
+    jakartaMonthParts.find((part) => part.type === "month")?.value,
+  );
+
+  // Awal bulan Jakarta dikonversi ke UTC (UTC+7).
+  const monthlyStartDate = new Date(
+    Date.UTC(currentYear, currentMonth - 6, 1) - 7 * 60 * 60 * 1000,
+  ).toISOString();
+
   const monthlyProjectPromise = (() => {
-    let query = supabase.from("projects").select("id, created_at");
+    let query = supabase
+      .from("projects")
+      .select("created_at")
+      .gte("created_at", monthlyStartDate);
 
     if (isStaff) {
       if (assignedProjectIds.length > 0) {
@@ -555,26 +578,31 @@ export default async function DashboardPage() {
 
   // DATA TASK DAN DISTRIBUSI TASK BERDASARKAN STATUS
   const tasks = (taskData ?? []) as Task[];
+  const taskStatusCounts = {
+    completed: 0,
+    inProgress: 0,
+    pending: 0,
+  };
+
+  for (const task of tasks) {
+    const group = getTaskStatusGroup(task.status);
+    taskStatusCounts[group]++;
+  }
+
   const taskStatusItems = [
     {
       label: "Selesai",
-      value: tasks.filter(
-        (task) => getTaskStatusGroup(task.status) === "completed",
-      ).length,
+      value: taskStatusCounts.completed,
       color: "#1F1E30",
     },
     {
       label: "Sedang Dikerjakan",
-      value: tasks.filter(
-        (task) => getTaskStatusGroup(task.status) === "inProgress",
-      ).length,
+      value: taskStatusCounts.inProgress,
       color: "#B7FE1A",
     },
     {
       label: "Belum Dikerjakan",
-      value: tasks.filter(
-        (task) => getTaskStatusGroup(task.status) === "pending",
-      ).length,
+      value: taskStatusCounts.pending,
       color: "#B8B5C0",
     },
   ];
@@ -618,22 +646,34 @@ export default async function DashboardPage() {
     .slice(0, 3);
 
   // JUMLAH PROYEK PER BULAN (berdasarkan tanggal dibuat)
-  const jakartaParts = new Intl.DateTimeFormat("en-CA", {
+  // Format tanggal cukup dibuat satu kali.
+  const monthFormatter = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Jakarta",
     year: "numeric",
     month: "2-digit",
-  }).formatToParts(new Date());
+  });
 
-  const currentYear = Number(
-    jakartaParts.find((part) => part.type === "year")?.value,
-  );
-  const currentMonth = Number(
-    jakartaParts.find((part) => part.type === "month")?.value,
-  );
+  // Hitung jumlah proyek setiap bulan satu kali.
+  const monthlyCounts = new Map<string, number>();
+
+  for (const project of monthlyProjectData ?? []) {
+    if (!project.created_at) continue;
+
+    const parts = monthFormatter.formatToParts(new Date(project.created_at));
+
+    const year = parts.find((part) => part.type === "year")?.value;
+    const month = parts.find((part) => part.type === "month")?.value;
+
+    if (!year || !month) continue;
+
+    const key = `${year}-${month}`;
+    monthlyCounts.set(key, (monthlyCounts.get(key) ?? 0) + 1);
+  }
 
   const monthlyProjects = Array.from({ length: 6 }, (_, index) => {
     // Menampilkan 5 bulan sebelumnya sampai bulan berjalan.
     const date = new Date(Date.UTC(currentYear, currentMonth - 6 + index, 1));
+
     const year = date.getUTCFullYear();
     const month = date.getUTCMonth() + 1;
     const key = `${year}-${String(month).padStart(2, "0")}`;
@@ -644,27 +684,7 @@ export default async function DashboardPage() {
         month: "short",
         timeZone: "UTC",
       }),
-      value: (
-        (monthlyProjectData ?? []) as { created_at?: string | null }[]
-      ).filter((project) => {
-        if (!project.created_at) return false;
-
-        const createdParts = new Intl.DateTimeFormat("en-CA", {
-          timeZone: "Asia/Jakarta",
-          year: "numeric",
-          month: "2-digit",
-        }).formatToParts(new Date(project.created_at));
-
-        const createdYear = createdParts.find(
-          (part) => part.type === "year",
-        )?.value;
-
-        const createdMonth = createdParts.find(
-          (part) => part.type === "month",
-        )?.value;
-
-        return `${createdYear}-${createdMonth}` === key;
-      }).length,
+      value: monthlyCounts.get(key) ?? 0,
     };
   });
 
@@ -907,12 +927,12 @@ export default async function DashboardPage() {
 
             <div className="w-full min-w-0 flex-1">
               <div className="space-y-4">
-                {taskStatusItems.map((item) => (
+                {taskStatusItems.map((item, index) => (
                   <div
                     key={item.label}
                     className="dashboard-legend-item flex items-start gap-3"
                     style={{
-                      animationDelay: `${500 + taskStatusItems.indexOf(item) * 180}ms`,
+                      animationDelay: `${500 + index * 180}ms`,
                     }}
                   >
                     <span
@@ -984,11 +1004,8 @@ export default async function DashboardPage() {
                   />
                 ))}
               </div>
-              {monthlyProjects.map((item) => {
+              {monthlyProjects.map((item, index) => {
                 const barHeight = (item.value / chartAxisMax) * 145;
-                const isCurrentMonth =
-                  item.key ===
-                  `${currentYear}-${String(currentMonth).padStart(2, "0")}`;
 
                 return (
                   <div
@@ -1000,7 +1017,7 @@ export default async function DashboardPage() {
                       style={
                         {
                           height: `${barHeight}px`,
-                          animationDelay: `${monthlyProjects.indexOf(item) * 100}ms`,
+                          animationDelay: `${index * 100}ms`,
                         } as React.CSSProperties
                       }
                       title={`${item.label}: ${item.value} proyek`}
@@ -1018,12 +1035,12 @@ export default async function DashboardPage() {
           )}
 
           <div className="relative top-2 ml-8 mt-1 flex justify-between gap-1">
-            {monthlyProjects.map((item) => (
+            {monthlyProjects.map((item, index) => (
               <span
                 key={item.key}
                 className="dashboard-chart-axis-label min-w-0 flex-1 text-center text-[10px] font-medium capitalize text-[#777777]"
                 style={{
-                  animationDelay: `${650 + monthlyProjects.indexOf(item) * 100}ms`,
+                  animationDelay: `${650 + index * 100}ms`,
                 }}
               >
                 {item.label}

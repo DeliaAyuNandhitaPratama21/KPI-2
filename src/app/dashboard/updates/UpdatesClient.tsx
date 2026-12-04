@@ -211,15 +211,17 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
     [users],
   );
 
-  // Filter pencarian berdasarkan judul update dan nama proyek.
-  const filteredUpdates = updateList.filter((item) => {
+  // Filter pencarian hanya dihitung ulang ketika data atau kata kunci berubah.
+  const filteredUpdates = useMemo(() => {
     const keyword = searchInput.trim().toLowerCase();
-    return (
-      !keyword ||
-      item.title.toLowerCase().includes(keyword) ||
-      (item.projects?.project_name ?? "").toLowerCase().includes(keyword)
+
+    return updateList.filter(
+      (item) =>
+        !keyword ||
+        item.title.toLowerCase().includes(keyword) ||
+        (item.projects?.project_name ?? "").toLowerCase().includes(keyword),
     );
-  });
+  }, [updateList, searchInput]);
 
   // Kelompokkan update berdasarkan proyek.
   const projectGroups = useMemo(() => {
@@ -873,16 +875,18 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
   );
 }
 
+const updateDateFormatter = new Intl.DateTimeFormat("id-ID", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+});
+
 function formatUpdateDate(value: string | undefined) {
   if (!value) return "-";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "-";
 
-  return new Intl.DateTimeFormat("id-ID", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  }).format(date);
+  return updateDateFormatter.format(date);
 }
 
 function ChevronIcon() {

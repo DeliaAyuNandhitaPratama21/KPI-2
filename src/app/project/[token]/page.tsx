@@ -203,50 +203,107 @@ export default async function PublicProjectPage({
     notFound();
   }
 
-  // MENGAMBIL MILESTONE YANG DAPAT DILIHAT KLIEN
-  const { data: milestones, error: milestonesError } = await supabase
-    .from("milestones")
-    .select(
-      `
-      id,
-      name,
-      description,
-      due_date,
-      status,
-      client_visible
-    `,
-    )
-    .eq("project_id", project.id)
-    .eq("client_visible", true)
-    .order("sort_order", { ascending: true });
+  // Token proyek sudah divalidasi sebelum Admin Client digunakan.
+const adminSupabase = createAdminClient();
 
+// Mengambil data proyek secara bersamaan.
+const [
+  milestonesResult,
+  tasksResult,
+  updatesResult,
+  publicFilesResult,
+  allTasksResult,
+] = await Promise.all([
+   
+      supabase
+        .from("milestones")
+        .select(
+          `
+        id,
+        name,
+        description,
+        due_date,
+        status,
+        client_visible
+      `,
+        )
+        .eq("project_id", project.id)
+        .eq("client_visible", true)
+        .order("sort_order", { ascending: true }),
+      supabase
+        .from("tasks")
+        .select(
+          `
+        id,
+        title,
+        description,
+        status,
+        priority,
+        deadline,
+        client_visible,
+        milestones ( name )
+      `,
+        )
+        .eq("project_id", project.id)
+        .eq("client_visible", true)
+        .order("deadline", { ascending: true }),
+      supabase
+
+        .from("project_updates")
+        .select(
+          `
+    id,
+    title,
+    content,
+    link,
+    client_visible,
+    created_at
+  `,
+        )
+        .eq("project_id", project.id)
+        .eq("client_visible", true)
+        .order("created_at", { ascending: false }),
+      supabase.rpc("get_public_project_files", {
+        p_token: token,
+      }),
+      adminSupabase
+        .from("tasks")
+        .select("status")
+        .eq("project_id", project.id),
+    ]);
+
+  const { data: milestones, error: milestonesError } = milestonesResult;
   if (milestonesError) {
     console.error("Gagal memuat milestone proyek:", milestonesError);
     throw new Error("Gagal memuat milestone proyek.");
   }
 
-  // MENGAMBIL TUGAS YANG DAPAT DILIHAT KLIEN
-  const { data: tasks, error: tasksError } = await supabase
-    .from("tasks")
-    .select(
-      `
-      id,
-      title,
-      description,
-      status,
-      priority,
-      deadline,
-      client_visible,
-      milestones ( name )
-    `,
-    )
-    .eq("project_id", project.id)
-    .eq("client_visible", true)
-    .order("deadline", { ascending: true });
-
+  const { data: tasks, error: tasksError } = tasksResult;
   if (tasksError) {
     console.error("Gagal memuat tugas proyek:", tasksError);
     throw new Error("Gagal memuat daftar tugas proyek.");
+  }
+
+  const { data: updates, error: updatesError } = updatesResult;
+  if (updatesError) {
+    console.error("Gagal memuat pembaruan proyek:", updatesError);
+    throw new Error("Gagal memuat pembaruan proyek.");
+  }
+
+  const { data: publicFiles, error: publicFilesError } = publicFilesResult;
+  if (publicFilesError) {
+    console.error(
+      "Gagal memvalidasi file publik:",
+      JSON.stringify(publicFilesError, null, 2),
+    );
+    throw new Error(`Gagal memuat berkas proyek: ${publicFilesError.message}`);
+  }
+
+  const { data: allTasks, error: allTasksError } = allTasksResult;
+
+  if (allTasksError) {
+    console.error("Gagal menghitung progress proyek:", allTasksError);
+    throw new Error("Gagal menghitung progress proyek.");
   }
 
   // MENGAMBIL LAPORAN TUGAS YANG DISETUJUI DAN DAPAT DILIHAT KLIEN
@@ -263,8 +320,6 @@ export default async function PublicProjectPage({
   const publicTaskIds = (tasks || []).map((task) => task.id);
 
   if (publicTaskIds.length > 0) {
-    const adminSupabase = createAdminClient();
-
     const { data: reports, error: reportsError } = await adminSupabase
       .from("task_reports")
       .select(
@@ -359,44 +414,8 @@ export default async function PublicProjectPage({
     }
   }
 
-  // MENGAMBIL PEMBARUAN PROYEK YANG DAPAT DILIHAT KLIEN
-  const { data: updates, error: updatesError } = await supabase
-    .from("project_updates")
-    .select(
-      `
-      id,
-      title,
-      content,
-      client_visible,
-      created_at
-    `,
-    )
-    .eq("project_id", project.id)
-    .eq("client_visible", true)
-    .order("created_at", { ascending: false });
-
-  if (updatesError) {
-    console.error("Gagal memuat pembaruan proyek:", updatesError);
-    throw new Error("Gagal memuat pembaruan proyek.");
-  }
-
   // MENGAMBIL FILE BERDASARKAN TOKEN PROYEK
   // RPC memvalidasi token dan hanya mengembalikan file yang boleh dilihat klien.
-  const { data: publicFiles, error: publicFilesError } = await supabase.rpc(
-    "get_public_project_files",
-    {
-      p_token: token,
-    },
-  );
-
-  if (publicFilesError) {
-    console.error(
-      "Gagal memvalidasi file publik:",
-      JSON.stringify(publicFilesError, null, 2),
-    );
-    throw new Error(`Gagal memuat berkas proyek: ${publicFilesError.message}`);
-  }
-
   const publicFileIds = (publicFiles || []).map(
     (file: { id: number }) => file.id,
   );
@@ -415,8 +434,6 @@ export default async function PublicProjectPage({
 
   if (publicFileIds.length > 0) {
     // Admin client hanya digunakan di server setelah RPC memvalidasi token.
-    const adminSupabase = createAdminClient();
-
     const { data: files, error: filesError } = await adminSupabase
       .from("files")
       .select(
@@ -474,12 +491,25 @@ export default async function PublicProjectPage({
     ? project.project_statuses[0]
     : project.project_statuses;
 
-  // PROGRESS MENGGUNAKAN NILAI YANG TERSIMPAN PADA DATA PROYEK.
-  // Halaman publik tidak mengambil task internal yang dibatasi oleh RLS.
-  const storedProgress = Number(project.progress ?? 0);
-  const progress = Number.isFinite(storedProgress)
-    ? Math.min(100, Math.max(0, Math.round(storedProgress)))
-    : 0;
+  // PROGRESS DIHITUNG DARI SELURUH TASK DALAM PROYEK.
+  // Task internal tetap dihitung, tetapi detailnya tidak ditampilkan ke klien.
+  const totalTasks = allTasks?.length ?? 0;
+
+  const completedTasks =
+    allTasks?.filter((task) => {
+      const status = task.status?.trim().toLowerCase();
+
+      return (
+        status === "completed" ||
+        status === "selesai" ||
+        status === "done"
+      );
+    }).length ?? 0;
+
+  const progress =
+    totalTasks > 0
+      ? Math.round((completedTasks / totalTasks) * 100)
+      : 0;
 
   // MEMERIKSA KETERLAMBATAN
   const isOverdue =
@@ -494,7 +524,7 @@ export default async function PublicProjectPage({
       <header className="border-b border-[#EEEEEE] bg-white">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8 lg:px-10">
           <Image
-            src="/images/enika%20logo.png"
+            src="/images/enika%20logo%20hitam.png"
             alt="Enika"
             width={120}
             height={40}
@@ -536,13 +566,29 @@ export default async function PublicProjectPage({
 
             <div className="grid shrink-0 grid-cols-2 gap-3 lg:min-w-[310px]">
               <div className="rounded-xl border border-white/10 bg-white/[0.06] p-4">
-                <p className="text-xs text-white/55">Tanggal Mulai</p>
+                <div className="flex items-center gap-2 text-white/55">
+                  <span
+                    className="material-symbols-outlined text-[17px]"
+                    aria-hidden="true"
+                  >
+                    calendar_month
+                  </span>
+                  <p className="text-xs">Tanggal Mulai</p>
+                </div>
                 <p className="mt-2 text-sm font-semibold text-white">
                   {formatDate(project.start_date)}
                 </p>
               </div>
               <div className="rounded-xl border border-white/10 bg-white/[0.06] p-4">
-                <p className="text-xs text-white/55">Tenggat Proyek</p>
+                <div className="flex items-center gap-2 text-white/55">
+                  <span
+                    className="material-symbols-outlined text-[17px]"
+                    aria-hidden="true"
+                  >
+                    calendar_month
+                  </span>
+                  <p className="text-xs">Tenggat Proyek</p>
+                </div>
                 <p className="mt-2 text-sm font-semibold text-white">
                   {formatDate(project.deadline)}
                 </p>
@@ -588,46 +634,64 @@ export default async function PublicProjectPage({
 
         {/* PROJECT SUMMARY */}
         <section className="mb-8">
-          <div className="mb-4 flex items-end justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold tracking-tight sm:text-xl">
-                Ringkasan Proyek
-              </h2>
-              <p className="mt-1 text-sm text-[#777777]">
-                Informasi utama proyek dalam satu tampilan.
-              </p>
-            </div>
-          </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-xl border border-[#EEEEEE] bg-white p-4 sm:p-5">
-              <p className="text-xs font-medium uppercase tracking-wide text-[#888888]">
-                Klien
-              </p>
-              <p className="mt-2 break-words text-base font-semibold text-[#1f1e30]">
-                {client?.company_name || "-"}
-              </p>
-              {client?.contact_person && (
-                <p className="mt-1 text-sm text-[#777777]">
-                  {client.contact_person}
+            {/* KLIEN */}
+            <div className="flex items-center gap-5 rounded-xl border border-[#EEEEEE] bg-white p-4 sm:p-5">
+              <div className="flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-2xl bg-[#F1FFCC]">
+                <span className="material-symbols-outlined text-[45px] text-[#1f1e30]">
+                  business
+                </span>
+              </div>
+
+              <div className="min-w-0">
+                <p className="text-xs font-medium uppercase tracking-wide text-[#888888]">
+                  Klien
                 </p>
-              )}
+                <p className="mt-2 break-words text-base font-semibold text-[#1f1e30]">
+                  {client?.company_name || "-"}
+                </p>
+                {client?.contact_person && (
+                  <p className="mt-1 text-sm text-[#777777]">
+                    {client.contact_person}
+                  </p>
+                )}
+              </div>
             </div>
-            <div className="rounded-xl border border-[#EEEEEE] bg-white p-4 sm:p-5">
-              <p className="text-xs font-medium uppercase tracking-wide text-[#888888]">
-                Jenis Proyek
-              </p>
-              <p className="mt-2 break-words text-base font-semibold text-[#1f1e30]">
-                {project.project_type || "-"}
-              </p>
+
+            {/* JENIS PROYEK */}
+            <div className="flex items-center gap-5 rounded-xl border border-[#EEEEEE] bg-white p-4 sm:p-5">
+              <div className="flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-2xl bg-[#F1FFCC]">
+                <span className="material-symbols-outlined text-[45px] text-[#1f1e30]">
+                  layers
+                </span>
+              </div>
+
+              <div className="min-w-0">
+                <p className="text-xs font-medium uppercase tracking-wide text-[#888888]">
+                  Jenis Proyek
+                </p>
+                <p className="mt-2 break-words text-base font-semibold text-[#1f1e30]">
+                  {project.project_type || "-"}
+                </p>
+              </div>
             </div>
-            <div className="rounded-xl border border-[#EEEEEE] bg-white p-4 sm:p-5">
-              <p className="text-xs font-medium uppercase tracking-wide text-[#888888]">
-                Status Proyek
-              </p>
-              <p className="mt-2 flex items-center gap-2 text-base font-semibold text-[#1f1e30]">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#B7FE1A]" />
-                {projectStatus?.name || "-"}
-              </p>
+
+            {/* STATUS PROYEK */}
+            <div className="flex items-center gap-5 rounded-xl border border-[#EEEEEE] bg-white p-4 sm:p-5">
+              <div className="flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-2xl bg-[#F1FFCC]">
+                <span className="material-symbols-outlined text-[45px] text-[#1f1e30]">
+                  flag
+                </span>
+              </div>
+
+              <div className="min-w-0">
+                <p className="text-xs font-medium uppercase tracking-wide text-[#888888]">
+                  Status Proyek
+                </p>
+                <p className="mt-2 text-base font-semibold text-[#1f1e30]">
+                  {projectStatus?.name || "-"}
+                </p>
+              </div>
             </div>
           </div>
           {project.description && (
@@ -883,6 +947,22 @@ export default async function PublicProjectPage({
                   <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-[#555555]">
                     {update.content}
                   </p>
+                  {update.link && (
+                    <a
+                      href={update.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-4 inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#B7FE1A] px-4 text-sm font-semibold text-[#1f1e30] transition-colors hover:bg-[#a8ed12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B7FE1A] focus-visible:ring-offset-2"
+                    >
+                      <span
+                        className="material-symbols-outlined text-[18px]"
+                        aria-hidden="true"
+                      >
+                        open_in_new
+                      </span>
+                      Lihat Preview Website
+                    </a>
+                  )}
                 </article>
               ))}
             </div>

@@ -218,7 +218,6 @@ export default function EditClientPage() {
       // Klien aktif kembali ke daftar dengan penanda notifikasi berhasil.
       // Jika klien sedang diarsipkan, pertahankan tujuan kembali ke halaman arsip.
       router.push(isArchived ? backUrl : "/dashboard/clients?updated=1");
-      router.refresh();
     } catch (error) {
       setErrorMessage(
         error instanceof Error

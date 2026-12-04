@@ -1,6 +1,7 @@
+
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "../lib/supabase/client";
 
@@ -15,31 +16,48 @@ type Notification = {
 };
 
 export default function NotificationBell() {
-  const supabase = createClient();
+  const [supabase] = useState(() => createClient());
   const router = useRouter();
 
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
 
-  async function fetchNotifications() {
-    setLoading(true);
+  const isFetchingRef = useRef(false);
 
-    const { data, error } = await supabase
-      .from("notifications")
-      .select("id, type, title, message, link, read_at, created_at")
-      .order("created_at", { ascending: false })
-      .limit(20);
+  const fetchNotifications = useCallback(async () => {
+    // Hindari request yang berjalan bersamaan.
+    if (isFetchingRef.current) return;
 
-    if (!error && data) {
-      setNotifications(data as Notification[]);
-      setUnreadCount(data.filter((item) => !item.read_at).length);
+    isFetchingRef.current = true;
+
+    try {
+      const { data, error } = await supabase
+        .from("notifications")
+        .select("id, type, title, message, link, read_at, created_at")
+        .order("created_at", { ascending: false })
+        .limit(20);
+
+      if (error) {
+        console.error("Gagal mengambil notifikasi:", error);
+        return;
+      }
+
+      if (data) {
+        const notificationData = data as Notification[];
+
+        setNotifications(notificationData);
+        setUnreadCount(
+          notificationData.filter((item) => !item.read_at).length,
+        );
+      }
+    } finally {
+      isFetchingRef.current = false;
     }
+  }, [supabase]);
 
-    setLoading(false);
-  }
-
+  // Ambil notifikasi saat komponen pertama kali dimuat.
+  // Selanjutnya perbarui setiap 60 detik.
   useEffect(() => {
     fetchNotifications();
 
@@ -48,13 +66,14 @@ export default function NotificationBell() {
     }, 60000);
 
     return () => clearInterval(interval);
-  }, []);
+  }, [fetchNotifications]);
 
+  // Perbarui notifikasi ketika dropdown dibuka.
   useEffect(() => {
     if (isOpen) {
       fetchNotifications();
     }
-  }, [isOpen]);
+  }, [isOpen, fetchNotifications]);
 
   async function markAsRead(notificationId: number) {
     const notification = notifications.find(
@@ -63,50 +82,63 @@ export default function NotificationBell() {
 
     if (!notification || notification.read_at) return;
 
+    const now = new Date().toISOString();
+
     const { error } = await supabase
       .from("notifications")
-      .update({ read_at: new Date().toISOString() })
+      .update({ read_at: now })
       .eq("id", notificationId);
 
-    if (!error) {
-      setNotifications((prev) =>
-        prev.map((item) =>
-          item.id === notificationId
-            ? { ...item, read_at: new Date().toISOString() }
-            : item,
-        ),
-      );
-
-      setUnreadCount((prev) => Math.max(0, prev - 1));
+    if (error) {
+      console.error("Gagal menandai notifikasi:", error);
+      return;
     }
+
+    setNotifications((prev) =>
+      prev.map((item) =>
+        item.id === notificationId
+          ? { ...item, read_at: now }
+          : item,
+      ),
+    );
+
+    setUnreadCount((prev) => Math.max(0, prev - 1));
   }
 
   async function markAllAsRead() {
-    const unreadNotifications = notifications.filter((item) => !item.read_at);
+    const unreadNotifications = notifications.filter(
+      (item) => !item.read_at,
+    );
 
     if (unreadNotifications.length === 0) return;
 
+    const now = new Date().toISOString();
+
     const { error } = await supabase
       .from("notifications")
-      .update({ read_at: new Date().toISOString() })
+      .update({ read_at: now })
       .is("read_at", null);
 
-    if (!error) {
-      const now = new Date().toISOString();
-
-      setNotifications((prev) =>
-        prev.map((item) => ({
-          ...item,
-          read_at: item.read_at ?? now,
-        })),
-      );
-
-      setUnreadCount(0);
+    if (error) {
+      console.error("Gagal menandai semua notifikasi:", error);
+      return;
     }
+
+    setNotifications((prev) =>
+      prev.map((item) => ({
+        ...item,
+        read_at: item.read_at ?? now,
+      })),
+    );
+
+    setUnreadCount(0);
   }
 
   function handleNotificationClick(notification: Notification) {
-    markAsRead(notification.id);
+    if (!notification.read_at) {
+      markAsRead(notification.id);
+    }
+
     setIsOpen(false);
 
     if (notification.link) {
@@ -142,6 +174,7 @@ export default function NotificationBell() {
         onClick={() => setIsOpen((prev) => !prev)}
         className="relative flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-white/5"
         aria-label="Notifikasi"
+        aria-expanded={isOpen}
       >
         <span className="material-symbols-rounded text-[24px] text-[#1f1e30]">
           notifications
@@ -165,7 +198,9 @@ export default function NotificationBell() {
             {/* HEADER */}
             <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
               <div>
-                <h3 className="text-sm font-semibold text-white">Notifikasi</h3>
+                <h3 className="text-sm font-semibold text-white">
+                  Notifikasi
+                </h3>
 
                 <p className="mt-1 text-xs text-gray-400">
                   {unreadCount > 0
@@ -211,7 +246,9 @@ export default function NotificationBell() {
                   >
                     <button
                       type="button"
-                      onClick={() => handleNotificationClick(notification)}
+                      onClick={() =>
+                        handleNotificationClick(notification)
+                      }
                       className="flex min-w-0 flex-1 gap-3 py-4 text-left"
                     >
                       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#B7FE1A]/10">

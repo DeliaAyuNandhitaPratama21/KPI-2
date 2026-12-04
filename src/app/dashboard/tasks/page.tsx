@@ -1,28 +1,12 @@
+
 import { redirect } from "next/navigation";
-import { createClient } from "../../../lib/supabase/server";
+import { getCurrentProfile } from "../../../lib/supabase/current-profile";
 import TasksClient from "./TasksClient";
 
 export default async function TasksPage() {
-  const supabase = await createClient();
+  const profile = await getCurrentProfile();
 
-  const {
-    data: authData,
-    error: authError,
-  } = await supabase.auth.getClaims();
-
-  if (authError || !authData?.claims?.sub) {
-    redirect("/login");
-  }
-
-  const userId = authData.claims.sub;
-
-  const { data: profile, error: profileError } = await supabase
-    .from("users")
-    .select("role")
-    .eq("id", userId)
-    .single();
-
-  if (profileError || !profile) {
+  if (!profile) {
     redirect("/login");
   }
 
@@ -35,7 +19,7 @@ export default async function TasksPage() {
       isStaff={profile.role === "Staff"}
       isAdmin={profile.role === "Admin"}
       isProjectManager={profile.role === "Project Manager"}
-      currentUserId={userId}
+      currentUserId={profile.id}
     />
   );
 }

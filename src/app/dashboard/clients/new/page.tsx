@@ -122,7 +122,6 @@ export default function NewClientPage() {
       }
 
       router.push("/dashboard/clients?created=1");
-      router.refresh();
     } catch (err) {
       console.error("Terjadi kesalahan:", err);
 

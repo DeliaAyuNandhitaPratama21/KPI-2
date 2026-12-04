@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { createClient } from "../../../lib/supabase/client";
 
@@ -38,7 +38,6 @@ type ProjectGroup = {
   name: string;
   milestones: MilestoneGroup[];
   unassignedTasks: Task[];
-  iconIndex: number;
 };
 
 const TEXT = {
@@ -212,77 +211,60 @@ export default function TasksClient({
     if (!keyword) return tasks;
 
     return tasks.filter((task) => {
-      const searchableFields = [
-        task.title,
-        task.description,
-        task.projects?.project_name,
-        task.milestones?.name,
-        task.status,
-        task.priority,
-      ];
-
-      return searchableFields.some((value) =>
-        (value ?? "").toLocaleLowerCase("id-ID").includes(keyword),
+      return (
+        (task.title ?? "").toLocaleLowerCase("id-ID").includes(keyword) ||
+        (task.description ?? "").toLocaleLowerCase("id-ID").includes(keyword) ||
+        (task.projects?.project_name ?? "")
+          .toLocaleLowerCase("id-ID")
+          .includes(keyword) ||
+        (task.milestones?.name ?? "")
+          .toLocaleLowerCase("id-ID")
+          .includes(keyword) ||
+        (task.status ?? "").toLocaleLowerCase("id-ID").includes(keyword) ||
+        (task.priority ?? "").toLocaleLowerCase("id-ID").includes(keyword)
       );
     });
   }, [tasks, keyword]);
 
   // KELOMPOKKAN TUGAS BERDASARKAN PROYEK DAN TAHAPAN.
-  // Indeks ikon dihitung dari seluruh proyek agar tidak berubah saat pencarian.
   const projectGroups = useMemo(() => {
     const projects = new Map<string, ProjectGroup>();
-
-    const allProjectOrder = Array.from(
-      new Map(
-        tasks
-          .filter((task) => task.projects?.id)
-          .map((task) => [
-            String(task.projects!.id),
-            task.projects!.project_name || "Proyek Tanpa Nama",
-          ]),
-      ).entries(),
-    )
-      .map(([id, name]) => ({ id, name }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-
-    const iconIndexes = new Map(
-      allProjectOrder.map((project, index) => [project.id, index]),
-    );
+    const milestoneMaps = new Map<string, Map<string, MilestoneGroup>>();
 
     filteredTasks.forEach((task) => {
       if (!task.projects) return;
 
       const projectId = String(task.projects.id);
+      let project = projects.get(projectId);
 
-      if (!projects.has(projectId)) {
-        projects.set(projectId, {
+      if (!project) {
+        project = {
           id: projectId,
           name: task.projects.project_name || "Proyek Tanpa Nama",
           milestones: [],
           unassignedTasks: [],
-          iconIndex: iconIndexes.get(projectId) ?? 0,
-        });
+        };
+        projects.set(projectId, project);
+        milestoneMaps.set(projectId, new Map());
       }
-
-      const project = projects.get(projectId)!;
 
       if (!task.milestones) {
         project.unassignedTasks.push(task);
         return;
       }
 
-      let milestone = project.milestones.find(
-        (item) => item.id === String(task.milestones?.id),
-      );
+      const milestoneId = String(task.milestones.id);
+      const projectMilestones = milestoneMaps.get(projectId)!;
+      let milestone = projectMilestones.get(milestoneId);
 
       if (!milestone) {
         milestone = {
-          id: String(task.milestones.id),
+          id: milestoneId,
           name: task.milestones.name || "Tahapan Tanpa Nama",
           sort_order: task.milestones.sort_order ?? 0,
           tasks: [],
         };
-
+        projectMilestones.set(milestoneId, milestone);
         project.milestones.push(milestone);
       }
 
@@ -293,7 +275,7 @@ export default function TasksClient({
     projects.forEach((project) => {
       project.milestones.sort((a, b) => a.sort_order - b.sort_order);
 
-      // Urutkan task berdasarkan urutan dibuat (task pertama dibuat tampil paling atas).
+      // Pertahankan urutan tugas seperti tampilan sebelumnya.
       project.milestones.forEach((milestone) => {
         milestone.tasks.reverse();
       });
@@ -302,7 +284,7 @@ export default function TasksClient({
     return Array.from(projects.values()).sort((a, b) =>
       a.name.localeCompare(b.name),
     );
-  }, [filteredTasks, tasks]);
+  }, [filteredTasks]);
 
   // BUKA POPUP KONFIRMASI VISIBILITAS
   function handleVisibilityToggle(task: Task) {
@@ -313,9 +295,9 @@ export default function TasksClient({
   // UBAH VISIBILITAS SETELAH KONFIRMASI
   async function confirmVisibilityToggle() {
     const task = visibilityTarget;
-    if (!task || !canManageTask(task) || updatingVisibility.includes(task.id))
+    if (!task || !canManageTask(task) || updatingVisibility.includes(task.id)) {
       return;
-    if (!canManageTask(task) || updatingVisibility.includes(task.id)) return;
+    }
 
     const previousValue = task.client_visible ?? false;
     const newValue = !previousValue;
@@ -560,21 +542,34 @@ export default function TasksClient({
                 ...project.milestones.flatMap((milestone) => milestone.tasks),
                 ...project.unassignedTasks,
               ];
+
+              let completedTaskCount = 0;
+              let projectDeadline: string | null = null;
+
+              for (const task of projectTasks) {
+                const normalizedStatus = task.status?.trim().toLowerCase() ?? "";
+
+                if (
+                  normalizedStatus === "completed" ||
+                  normalizedStatus === "complete" ||
+                  normalizedStatus === "done" ||
+                  normalizedStatus === "selesai"
+                ) {
+                  completedTaskCount += 1;
+                }
+
+                if (
+                  task.deadline &&
+                  (!projectDeadline || task.deadline > projectDeadline)
+                ) {
+                  projectDeadline = task.deadline;
+                }
+              }
+
               const projectTaskCount = projectTasks.length;
-              const completedTaskCount = projectTasks.filter((task) =>
-                ["completed", "complete", "done", "selesai"].includes(
-                  task.status?.trim().toLowerCase() ?? "",
-                ),
-              ).length;
               const taskProgress = projectTaskCount
                 ? Math.round((completedTaskCount / projectTaskCount) * 100)
                 : 0;
-              const projectDeadline =
-                projectTasks
-                  .map((task) => task.deadline)
-                  .filter((date): date is string => Boolean(date))
-                  .sort()
-                  .at(-1) ?? null;
 
               return (
                 <section
@@ -1078,17 +1073,25 @@ function ProjectTaskRow({
   );
 }
 
+const projectDeadlineFormatter = new Intl.DateTimeFormat("id-ID", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+});
+
+const taskDeadlineFormatter = new Intl.DateTimeFormat("id-ID", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+});
+
 function formatProjectDeadline(deadline: string | null) {
   if (!deadline) return "-";
 
   const parsedDate = new Date(`${deadline.slice(0, 10)}T00:00:00`);
   if (Number.isNaN(parsedDate.getTime())) return "-";
 
-  return new Intl.DateTimeFormat("id-ID", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  }).format(parsedDate);
+  return projectDeadlineFormatter.format(parsedDate);
 }
 
 // FORMAT TANGGAL DAN HITUNG SISA WAKTU
@@ -1135,11 +1138,7 @@ function getDeadlineInfo(deadline: string | null): DeadlineInfo | null {
     (deadlineDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24),
   );
 
-  const date = deadlineDate.toLocaleDateString("id-ID", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
+  const date = taskDeadlineFormatter.format(deadlineDate);
 
   if (difference > 0) {
     return {

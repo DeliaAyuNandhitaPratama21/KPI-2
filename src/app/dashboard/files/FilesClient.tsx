@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "../../../lib/supabase/client";
@@ -54,6 +54,17 @@ const downloadButtonClass =
 
 const deleteButtonClass =
   "inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#DC2626] bg-[#fce2d3] px-3 py-1.5 text-sm font-normal text-[#DC2626] transition-colors hover:bg-[#f7d3c1] disabled:cursor-not-allowed disabled:opacity-50";
+
+
+const updateDateFormatter = new Intl.DateTimeFormat("id-ID", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+});
+
+function formatDate(date: string) {
+  return updateDateFormatter.format(new Date(date));
+}
 
 export default function FilesClient({ initialRole }: { initialRole: string }) {
   const router = useRouter();
@@ -305,14 +316,6 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
     return `${(size / (1024 * 1024)).toFixed(1)} MB`;
   }
 
-  // FORMAT DATE
-  function formatDate(date: string) {
-    return new Date(date).toLocaleDateString("id-ID", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    });
-  }
 
   // GET PROJECT
   function getProject(projects: FileRecord["projects"]) {
@@ -344,46 +347,65 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
   // FILTER FILE BERDASARKAN NAMA FILE, TIPE, PROYEK, DAN TUGAS.
   const keyword = debouncedSearch.trim().toLowerCase();
 
-  const filteredFiles = files.filter((file) => {
-    const project = getProject(file.projects);
-    const task = getTask(file.tasks);
+  const filteredFiles = useMemo(
+    () =>
+      files.filter((file) => {
+        const project = getProject(file.projects);
+        const task = getTask(file.tasks);
 
-    if (!keyword) return true;
+        if (!keyword) return true;
 
-    return (
-      file.file_name.toLowerCase().includes(keyword) ||
-      (file.mime_type || "").toLowerCase().includes(keyword) ||
-      (project?.project_name || "").toLowerCase().includes(keyword) ||
-      (task?.title || "").toLowerCase().includes(keyword)
-    );
-  });
+        return (
+          file.file_name.toLowerCase().includes(keyword) ||
+          (file.mime_type || "").toLowerCase().includes(keyword) ||
+          (project?.project_name || "").toLowerCase().includes(keyword) ||
+          (task?.title || "").toLowerCase().includes(keyword)
+        );
+      }),
+    [files, keyword],
+  );
 
   // Kelompokkan file berdasarkan proyek untuk tampilan dropdown.
-  const projectGroups = Array.from(
-    filteredFiles.reduce((groups, file) => {
-      const project = getProject(file.projects);
-      const existing = groups.get(file.project_id);
-      if (existing) existing.files.push(file);
-      else
-        groups.set(file.project_id, {
-          projectId: file.project_id,
-          projectName:
-            role === "Staff"
-              ? "Proyek terkait tugas"
-              : project?.project_name || "Proyek tanpa nama",
-          files: [file],
-        });
-      return groups;
-    }, new Map<string, { projectId: string; projectName: string; files: FileRecord[] }>()),
-  )
-    .map(([, group]) => group)
-    .sort((a, b) => a.projectName.localeCompare(b.projectName, "id"));
+  const projectGroups = useMemo(
+    () =>
+      Array.from(
+        filteredFiles.reduce(
+          (groups, file) => {
+            const project = getProject(file.projects);
+            const existing = groups.get(file.project_id);
+
+            if (existing) {
+              existing.files.push(file);
+            } else {
+              groups.set(file.project_id, {
+                projectId: file.project_id,
+                projectName:
+                  role === "Staff"
+                    ? "Proyek terkait tugas"
+                    : project?.project_name || "Proyek tanpa nama",
+                files: [file],
+              });
+            }
+
+            return groups;
+          },
+          new Map<
+            string,
+            { projectId: string; projectName: string; files: FileRecord[] }
+          >(),
+        ),
+      )
+        .map(([, group]) => group)
+        .sort((a, b) => a.projectName.localeCompare(b.projectName, "id")),
+    [filteredFiles, role],
+  );
 
   // Membuka dropdown secara terpisah dari proses scroll/notifikasi.
   // Flag tetap tersimpan sampai daftar grup proyek selesai tersedia.
-  const projectGroupIdsKey = projectGroups
-    .map((project) => String(project.projectId))
-    .join("|");
+  const projectGroupIdsKey = useMemo(
+    () => projectGroups.map((project) => String(project.projectId)).join("|"),
+    [projectGroups],
+  );
 
   function setActionSuccess(message: string) {
     setExpandAllAfterAction(true);

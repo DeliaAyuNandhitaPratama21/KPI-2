@@ -1,3 +1,4 @@
+
 "use client";
 
 import { usePathname } from "next/navigation";
@@ -8,7 +9,12 @@ type DashboardTopbarProps = {
   role: string;
 };
 
-const pageInfo: Record<string, { title: string; subtitle: string }> = {
+type PageInfo = {
+  title: string;
+  subtitle: string;
+};
+
+const pageInfo: Record<string, PageInfo> = {
   "/dashboard": {
     title: "Dashboard",
     subtitle: "Pantau ringkasan dan perkembangan proyek.",
@@ -91,40 +97,47 @@ const pageInfo: Record<string, { title: string; subtitle: string }> = {
   },
 };
 
-export default function DashboardTopbar({ name, role }: DashboardTopbarProps) {
+// Urutkan path sekali saja, bukan setiap komponen dirender.
+const sortedPagePaths = Object.keys(pageInfo).sort(
+  (a, b) => b.length - a.length,
+);
+
+export default function DashboardTopbar({
+  name,
+  role,
+}: DashboardTopbarProps) {
   const pathname = usePathname();
 
-  const isTaskReportsPage = /^\/dashboard\/tasks\/[^/]+\/reports\/?$/.test(
-    pathname,
+  const isTaskReportsPage =
+    /^\/dashboard\/tasks\/[^/]+\/reports\/?$/.test(pathname);
+
+  const isEditClientPage =
+    /^\/dashboard\/clients\/[^/]+\/edit\/?$/.test(pathname);
+
+  const isEditProjectPage =
+    /^\/dashboard\/projects\/[^/]+\/edit\/?$/.test(pathname);
+
+  const isEditTaskPage =
+    /^\/dashboard\/tasks\/[^/]+\/edit\/?$/.test(pathname);
+
+  const isEditMilestonePage =
+    /^\/dashboard\/milestones\/[^/]+\/edit\/?$/.test(pathname);
+
+  const isEditUserPage =
+    /^\/dashboard\/users\/[^/]+\/edit\/?$/.test(pathname);
+
+  const isEditUpdatePage =
+    /^\/dashboard\/updates\/[^/]+\/edit\/?$/.test(pathname);
+
+  const isEditFilePage =
+    /^\/dashboard\/files\/[^/]+\/edit\/?$/.test(pathname);
+
+  const matchedPath = sortedPagePaths.find(
+    (path) =>
+      pathname === path || pathname.startsWith(`${path}/`),
   );
 
-  const isEditClientPage = /^\/dashboard\/clients\/[^/]+\/edit\/?$/.test(
-    pathname,
-  );
-
-  const isEditProjectPage = /^\/dashboard\/projects\/[^/]+\/edit\/?$/.test(
-    pathname,
-  );
-
-  const isEditTaskPage = /^\/dashboard\/tasks\/[^/]+\/edit\/?$/.test(pathname);
-
-  const isEditMilestonePage = /^\/dashboard\/milestones\/[^/]+\/edit\/?$/.test(
-    pathname,
-  );
-
-  const isEditUserPage = /^\/dashboard\/users\/[^/]+\/edit\/?$/.test(pathname);
-
-  const isEditUpdatePage = /^\/dashboard\/updates\/[^/]+\/edit\/?$/.test(
-    pathname,
-  );
-
-  const isEditFilePage = /^\/dashboard\/files\/[^/]+\/edit\/?$/.test(pathname);
-
-  const matchedPath = Object.keys(pageInfo)
-    .sort((a, b) => b.length - a.length)
-    .find((path) => pathname === path || pathname.startsWith(`${path}/`));
-
-  const currentPage = isTaskReportsPage
+  const currentPage: PageInfo = isTaskReportsPage
     ? {
         title: "Laporan Tugas",
         subtitle: "Mengumpulkan Informasi dan Kebutuhan Klien",
@@ -194,7 +207,9 @@ export default function DashboardTopbar({ name, role }: DashboardTopbarProps) {
                 {name}
               </p>
 
-              <p className="text-xs font-normal text-[#777777]">{role}</p>
+              <p className="text-xs font-normal text-[#777777]">
+                {role}
+              </p>
             </div>
 
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1f1e30]">

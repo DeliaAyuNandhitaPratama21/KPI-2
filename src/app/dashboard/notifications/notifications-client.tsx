@@ -21,7 +21,8 @@ type DeleteAction = "single" | "selected" | "all";
 const PAGE_SIZE = 20;
 
 export default function NotificationsClient() {
-  const supabase = createClient();
+  // Buat client Supabase satu kali selama komponen hidup.
+  const [supabase] = useState(() => createClient());
   const router = useRouter();
 
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -38,7 +39,7 @@ export default function NotificationsClient() {
   const [singleDeleteId, setSingleDeleteId] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const toastRef = useRef<HTMLDivElement | null>(null);
+  const fetchRequestIdRef = useRef(0);
 
   async function fetchUnreadCount() {
     const { count, error } = await supabase
@@ -52,9 +53,15 @@ export default function NotificationsClient() {
   }
 
   async function fetchNotifications(reset = false) {
+    // Setiap reset membatalkan hasil request sebelumnya (misalnya saat filter berubah).
+    const requestId = reset
+      ? ++fetchRequestIdRef.current
+      : fetchRequestIdRef.current;
+
     if (reset) {
       setLoading(true);
     } else {
+      if (loadingMore) return;
       setLoadingMore(true);
     }
 
@@ -73,18 +80,29 @@ export default function NotificationsClient() {
       query = query.not("read_at", "is", null);
     }
 
-    const { data, error } = await query;
+    try {
+      const { data, error } = await query;
 
-    if (!error && data) {
-      const fetched = data as Notification[];
+      // Abaikan hasil lama jika pengguna sudah mengganti filter.
+      if (requestId !== fetchRequestIdRef.current) return;
 
-      setNotifications((prev) => (reset ? fetched : [...prev, ...fetched]));
+      if (!error && data) {
+        const fetched = data as Notification[];
 
-      setHasMore(fetched.length === PAGE_SIZE);
+        setNotifications((prev) =>
+          reset ? fetched : [...prev, ...fetched],
+        );
+
+        setHasMore(fetched.length === PAGE_SIZE);
+      } else if (error) {
+        console.error("Gagal mengambil notifikasi:", error);
+      }
+    } finally {
+      if (requestId === fetchRequestIdRef.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
-
-    setLoading(false);
-    setLoadingMore(false);
   }
 
   useEffect(() => {
@@ -155,6 +173,7 @@ export default function NotificationsClient() {
     if (!error) {
       if (activeFilter === "unread") {
         setNotifications([]);
+        setHasMore(false);
       } else {
         setNotifications((prev) =>
           prev.map((item) => ({
@@ -326,22 +345,12 @@ export default function NotificationsClient() {
     notifications.length > 0 &&
     notifications.every((item) => selectedIds.includes(item.id));
 
-  const deleteTargetCount =
-    confirmDelete === "single"
-      ? 1
-      : confirmDelete === "selected"
-        ? selectedIds.length
-        : confirmDelete === "all"
-          ? unreadCount + notifications.filter((item) => item.read_at).length
-          : 0;
-
   return (
     <div className="px-4 py-6 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-5xl">
         {/* TOAST NOTIFIKASI */}
         {toastMessage && (
           <div
-            ref={toastRef}
             className={`mb-4 flex items-center gap-3 rounded-xl border px-4 py-3 ${
               toastMessage.startsWith("Gagal")
                 ? "border-red-200 bg-red-50 text-red-700"

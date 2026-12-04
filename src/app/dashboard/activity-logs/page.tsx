@@ -224,29 +224,28 @@ export default async function ActivityLogsPage() {
   // 2. LOG DARI PROYEK YANG MENJADI PIC
   // =====================================
   if (profile.role === "Project Manager") {
-    // Ambil seluruh log milik PM sendiri,
-    // termasuk log yang project_id-nya NULL.
-    const ownLogsResult = await supabase
-      .from("activity_logs")
-      .select(activitySelect)
-      .eq("user_id", profile.id)
-      .order("created_at", { ascending: false });
+    // Ambil log milik PM dan proyek PIC secara bersamaan.
+    const [ownLogsResult, projectsResult] = await Promise.all([
+      supabase
+        .from("activity_logs")
+        .select(activitySelect)
+        .eq("user_id", profile.id)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("projects")
+        .select("id")
+        .eq("pic_id", profile.id),
+    ]);
 
     if (ownLogsResult.error) {
       error = ownLogsResult.error;
     }
 
-    // Ambil proyek yang menjadi PIC PM.
-    const { data: projects, error: projectError } = await supabase
-      .from("projects")
-      .select("id")
-      .eq("pic_id", profile.id);
-
-    if (projectError) {
-      error = projectError;
+    if (projectsResult.error) {
+      error = projectsResult.error;
     }
 
-    const projectIds = projects?.map((project) => project.id) ?? [];
+    const projectIds = projectsResult.data?.map((project) => project.id) ?? [];
 
     let projectLogs: ActivityLog[] = [];
 

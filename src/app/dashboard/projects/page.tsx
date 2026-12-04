@@ -14,6 +14,23 @@ type ProjectsPageProps = {
   }>;
 };
 
+type Relation<T> = T | T[] | null;
+
+type ProjectRow = {
+  id: number;
+  project_name: string | null;
+  project_type: string | null;
+  deadline: string | null;
+  pic_id: string | null;
+  public_visibility: boolean;
+  public_token: string | null;
+  clients: Relation<{ company_name: string | null }>;
+  project_statuses: Relation<{ name: string | null }>;
+  project_manager: Relation<{ name: string | null; role: string | null }>;
+  staff_pic: Relation<{ name: string | null; role: string | null }>;
+  tasks: { status: string | null }[] | null;
+};
+
 const TEXT = {
   sectionTitle: "text-lg font-semibold text-[#1f1e30]",
   subtitle: "mt-1 text-sm text-[#777777]",
@@ -29,6 +46,13 @@ type DeadlineInfo = {
   label: string;
   type: "overdue" | "today" | "upcoming" | "completed";
 };
+
+const projectDeadlineDateFormatter = new Intl.DateTimeFormat("id-ID", {
+  timeZone: "UTC",
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+});
 
 function getJakartaDateKey() {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -48,6 +72,7 @@ function getJakartaDateKey() {
 function getDeadlineInfo(
   deadline: string | null | undefined,
   status: string | null | undefined,
+  today: string,
 ): DeadlineInfo | null {
   if (!deadline) return null;
 
@@ -59,7 +84,6 @@ function getDeadlineInfo(
     };
   }
 
-  const today = getJakartaDateKey();
   const deadlineDate = deadline.slice(0, 10);
 
   const [todayYear, todayMonth, todayDay] = today.split("-").map(Number);
@@ -107,26 +131,33 @@ export default async function ProjectsPage({
   let query = supabase
     .from("projects")
     .select(
-      `
-      *,
-      clients:clients!projects_client_id_fkey (
-        company_name
-      ),
-      project_statuses (
-        name
-      ),
-      project_manager:users!projects_pic_id_fkey (
-        name,
-        role
-      ),
-      staff_pic:users!projects_pic_fkey (
-        name
-      ),
-      tasks (
-        status
-      )
-    `,
-    )
+  `
+  id,
+  project_name,
+  project_type,
+  deadline,
+  pic_id,
+  public_visibility,
+  public_token,
+  clients:clients!projects_client_id_fkey (
+    company_name
+  ),
+  project_statuses (
+    name
+  ),
+  project_manager:users!projects_pic_id_fkey (
+    name,
+    role
+  ),
+  staff_pic:users!projects_pic_fkey (
+    name,
+    role
+  ),
+  tasks (
+    status
+  )
+`,
+)
     .eq("is_archived", false);
 
   if (keyword) {
@@ -206,7 +237,9 @@ export default async function ProjectsPage({
     );
   }
 
-  const filteredProjects = projects ?? [];
+  // Normalisasi tipe relasi Supabase yang dapat dikembalikan sebagai object
+  // atau array, tanpa mengubah bentuk data yang dipakai oleh tampilan.
+  const filteredProjects = (projects ?? []) as unknown as ProjectRow[];
 
   // Ambil seluruh anggota Staff dari project_members untuk ditampilkan di PIC.
   const projectIds = filteredProjects.map((project) => project.id);
@@ -253,6 +286,8 @@ export default async function ProjectsPage({
     }
   }
 
+  const todayJakarta = getJakartaDateKey();
+
   const isStaff = profile.role === "Staff";
   const isAdmin = profile.role === "Admin";
   const canManage = isAdmin || profile.role === "Project Manager";
@@ -268,8 +303,7 @@ export default async function ProjectsPage({
         {/* TOMBOL AKSI */}
         {isAdmin && (
           <div className="flex flex-col gap-2 sm:flex-row">
-            {isAdmin && (
-              <Link
+            <Link
                 href="/dashboard/projects/archive"
                 className={TEXT.secondaryButton}
               >
@@ -294,7 +328,6 @@ export default async function ProjectsPage({
                 </span>
                 Arsip
               </Link>
-            )}
 
             <Link href="/dashboard/projects/new" className={TEXT.primaryButton}>
               <span
@@ -368,23 +401,28 @@ export default async function ProjectsPage({
                   const deadlineInfo = getDeadlineInfo(
                     project.deadline,
                     projectStatus,
+                    todayJakarta,
                   );
 
                   const projectTasks = Array.isArray(project.tasks)
                     ? project.tasks
                     : [];
 
-                  const completedTasks = projectTasks.filter(
-                    (task: { status: string | null }) => {
-                      const taskStatus = task.status?.trim().toLowerCase();
+                  // Hitung total dan tugas selesai dalam satu kali perulangan.
+                  let completedTasks = 0;
 
-                      return (
-                        taskStatus !== undefined &&
-                        taskStatus !== null &&
-                        ["done", "selesai", "completed"].includes(taskStatus)
-                      );
-                    },
-                  ).length;
+                  for (const task of projectTasks) {
+                    const taskStatus = task.status?.trim().toLowerCase();
+
+                    if (
+                      taskStatus &&
+                      (taskStatus === "done" ||
+                        taskStatus === "selesai" ||
+                        taskStatus === "completed")
+                    ) {
+                      completedTasks += 1;
+                    }
+                  }
 
                   const progress =
                     projectTasks.length > 0
@@ -518,14 +556,11 @@ export default async function ProjectsPage({
                         <div className="flex flex-col items-start gap-2">
                           <span className="whitespace-nowrap text-left text-xs text-[#555563]">
                             {project.deadline
-                              ? new Date(
-                                  `${String(project.deadline).slice(0, 10)}T00:00:00Z`,
-                                ).toLocaleDateString("id-ID", {
-                                  timeZone: "UTC",
-                                  day: "2-digit",
-                                  month: "short",
-                                  year: "numeric",
-                                })
+                              ? projectDeadlineDateFormatter.format(
+                                  new Date(
+                                    `${String(project.deadline).slice(0, 10)}T00:00:00Z`,
+                                  ),
+                                )
                               : "-"}
                           </span>
 

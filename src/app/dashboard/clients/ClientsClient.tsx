@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import ClientActions from "./ClientActions";
@@ -48,10 +48,13 @@ export default function ClientsClient({
   const [hiddenClientIds, setHiddenClientIds] = useState<string[]>([]);
   const [, startTransition] = useTransition();
 
-  // Sembunyikan klien langsung setelah penghapusan berhasil.
-  const visibleClients = clients.filter(
-    (client) => !hiddenClientIds.includes(String(client.id)),
-  );
+  // Memoize daftar klien dan gunakan Set agar pengecekan ID lebih efisien.
+  const visibleClients = useMemo(() => {
+    if (hiddenClientIds.length === 0) return clients;
+
+    const hiddenIds = new Set(hiddenClientIds);
+    return clients.filter((client) => !hiddenIds.has(String(client.id)));
+  }, [clients, hiddenClientIds]);
 
   // Notifikasi otomatis hilang setelah 3 detik.
   useEffect(() => {

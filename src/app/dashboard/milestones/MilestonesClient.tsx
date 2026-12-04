@@ -11,7 +11,6 @@ type ProjectGroup = {
   name: string;
   milestones: MilestoneRow[];
   allMilestones: MilestoneRow[];
-  iconIndex: number;
   latestCreatedAt: number;
 };
 
@@ -88,29 +87,39 @@ function getStatusStyle(status: string | null) {
   return "bg-[#e2def7] text-[#1f1e30]";
 }
 
-function getCompletedCount(items: MilestoneRow[]) {
-  return items.filter((item) =>
-    ["completed", "complete", "done", "selesai"].includes(
-      normalizeMilestoneStatus(item.status),
-    ),
-  ).length;
+function getProjectStats(items: MilestoneRow[]) {
+  let completedCount = 0;
+  let latestDeadline: string | null = null;
+
+  for (const item of items) {
+    if (
+      ["completed", "complete", "done", "selesai"].includes(
+        normalizeMilestoneStatus(item.status),
+      )
+    ) {
+      completedCount += 1;
+    }
+
+    // Format tanggal YYYY-MM-DD dapat dibandingkan langsung.
+    if (item.due_date && (!latestDeadline || item.due_date > latestDeadline)) {
+      latestDeadline = item.due_date;
+    }
+  }
+
+  return {
+    completedCount,
+    progress: items.length
+      ? Math.round((completedCount / items.length) * 100)
+      : 0,
+    deadline: latestDeadline,
+  };
 }
 
-// Progress menunjukkan jumlah milestone yang sudah selesai.
-function getProjectProgress(items: MilestoneRow[]) {
-  if (!items.length) return 0;
-
-  return Math.round((getCompletedCount(items) / items.length) * 100);
-}
-
-function getProjectDeadline(items: MilestoneRow[]) {
-  const dates = items
-    .map((item) => item.due_date)
-    .filter((date): date is string => Boolean(date))
-    .sort();
-
-  return dates.length ? dates[dates.length - 1] : null;
-}
+const dateFormatter = new Intl.DateTimeFormat("id-ID", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+});
 
 function formatDate(date: string | null) {
   if (!date) return "-";
@@ -119,11 +128,7 @@ function formatDate(date: string | null) {
 
   if (Number.isNaN(parsedDate.getTime())) return date;
 
-  return new Intl.DateTimeFormat("id-ID", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  }).format(parsedDate);
+  return dateFormatter.format(parsedDate);
 }
 
 type DeadlineInfo = {
@@ -160,11 +165,7 @@ function getDeadlineInfo(deadline: string | null): DeadlineInfo | null {
     (deadlineDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24),
   );
 
-  const date = deadlineDate.toLocaleDateString("id-ID", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
+  const date = dateFormatter.format(deadlineDate);
 
   if (difference > 0) {
     return {
@@ -230,7 +231,7 @@ function DeadlineDisplay({
   );
 }
 
-function getProjectIcon(_index: number) {
+function getProjectIcon() {
   return "business";
 }
 
@@ -245,7 +246,7 @@ export default function MilestonesClient({
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
-  const supabase = createClient();
+  const [supabase] = useState(() => createClient());
 
   const [milestones, setMilestones] =
     useState<MilestoneRow[]>(initialMilestones);
@@ -424,16 +425,22 @@ export default function MilestonesClient({
     });
 
     const projectOrder = Array.from(allMilestonesByProject.entries())
-      .map(([id, items]) => ({
-        id,
-        name: items[0].projects?.project_name ?? "",
-        latestCreatedAt: Math.max(
-          ...items.map((item) => {
-            const timestamp = Date.parse(item.created_at);
-            return Number.isNaN(timestamp) ? 0 : timestamp;
-          }),
-        ),
-      }))
+      .map(([id, items]) => {
+        let latestCreatedAt = 0;
+
+        for (const item of items) {
+          const timestamp = Date.parse(item.created_at);
+          if (!Number.isNaN(timestamp) && timestamp > latestCreatedAt) {
+            latestCreatedAt = timestamp;
+          }
+        }
+
+        return {
+          id,
+          name: items[0].projects?.project_name ?? "",
+          latestCreatedAt,
+        };
+      })
       .sort(
         (a, b) =>
           b.latestCreatedAt - a.latestCreatedAt || a.name.localeCompare(b.name),
@@ -441,10 +448,6 @@ export default function MilestonesClient({
 
     const latestCreatedAtByProject = new Map(
       projectOrder.map((project) => [project.id, project.latestCreatedAt]),
-    );
-
-    const iconIndexes = new Map(
-      projectOrder.map((project, index) => [project.id, index]),
     );
 
     milestones.forEach((milestone) => {
@@ -460,7 +463,6 @@ export default function MilestonesClient({
           name: project.project_name,
           milestones: [],
           allMilestones: allMilestonesByProject.get(projectId) ?? [],
-          iconIndex: iconIndexes.get(projectId) ?? 0,
           latestCreatedAt: latestCreatedAtByProject.get(projectId) ?? 0,
         });
       }
@@ -729,9 +731,11 @@ export default function MilestonesClient({
 
                 // Statistik dihitung dari seluruh milestone proyek.
                 const totalMilestones = project.allMilestones.length;
-                const completedCount = getCompletedCount(project.allMilestones);
-                const progress = getProjectProgress(project.allMilestones);
-                const deadline = getProjectDeadline(project.allMilestones);
+                const {
+                  completedCount,
+                  progress,
+                  deadline,
+                } = getProjectStats(project.allMilestones);
 
                 return (
                   <section
@@ -749,7 +753,7 @@ export default function MilestonesClient({
                       <div className="flex min-w-0 flex-1 items-center gap-4">
                         <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#f1ffcc] text-[#1f1e30]">
                           <span className="material-symbols-outlined text-[26px]">
-                            {getProjectIcon(project.iconIndex)}
+                            {getProjectIcon()}
                           </span>
                         </div>
 

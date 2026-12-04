@@ -15,7 +15,7 @@ export default async function ClientsPage({ searchParams }: ClientsPageProps) {
   const params = await searchParams;
   const search = params.search?.trim() || "";
 
-  let query = supabase.from("clients").select("*").eq("status", "Active");
+  let query = supabase.from("clients").select("id, company_name, contact_person, whatsapp, email").eq("status", "Active");
 
   if (search) {
     // Escape karakter khusus untuk filter Supabase.

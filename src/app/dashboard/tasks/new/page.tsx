@@ -119,8 +119,6 @@ export default function NewTaskPage() {
   const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [assignees, setAssignees] = useState<User[]>([]);
 
-  const [currentUserId, setCurrentUserId] = useState("");
-  const [userRole, setUserRole] = useState("");
 
   const [projectId, setProjectId] = useState("");
   const [milestoneId, setMilestoneId] = useState("");
@@ -191,8 +189,6 @@ export default function NewTaskPage() {
         }
 
         setProjects((projectsResult.data || []) as Project[]);
-        setCurrentUserId(user.id);
-        setUserRole(profile.role);
       } catch (loadError) {
         console.error("Load task form error:", loadError);
 

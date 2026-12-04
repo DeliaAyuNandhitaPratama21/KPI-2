@@ -38,7 +38,7 @@ function formatTime(seconds: number) {
 }
 
 export default function ForgotPasswordPage() {
-  const supabase = createClient();
+  const [supabase] = useState(() => createClient());
 
   // Preview halaman sukses. Kembalikan ke "email" setelah selesai mengecek.
   const [step, setStep] = useState<Step>("email");

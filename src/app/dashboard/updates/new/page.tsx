@@ -305,7 +305,6 @@ export default function AddProjectUpdatePage() {
       }
 
       router.push("/dashboard/updates?success=created");
-      router.refresh();
     } catch (submitError) {
       console.error("Gagal menyimpan pembaruan proyek:", submitError);
 

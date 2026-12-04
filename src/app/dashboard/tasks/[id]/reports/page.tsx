@@ -137,56 +137,61 @@ export default function TaskReportsPage() {
     }
 
     const reportData = data ?? [];
+    const reportIds = reportData.map((report) => report.id);
     const userIds = [...new Set(reportData.map((report) => report.created_by))];
 
-    let users: {
-      id: string;
-      name: string | null;
-      role: string | null;
-    }[] = [];
+    // Data pengguna dan peninjauan tidak saling bergantung, jadi muat bersamaan.
+    const [usersResult, reviewsResult] = await Promise.all([
+      userIds.length
+        ? supabase
+            .from("users")
+            .select("id, name, role")
+            .in("id", userIds)
+        : Promise.resolve({ data: [], error: null }),
+      reportIds.length
+        ? supabase
+            .from("task_report_reviews")
+            .select("report_id, review_status, feedback, reviewed_by, updated_at")
+            .in("report_id", reportIds)
+        : Promise.resolve({ data: [], error: null }),
+    ]);
 
-    if (userIds.length > 0) {
-      const { data: userData, error: userError } = await supabase
-        .from("users")
-        .select("id, name, role")
-        .in("id", userIds);
+    // Pertahankan fallback nama pengguna jika query profil gagal.
+    const users = usersResult.error ? [] : (usersResult.data ?? []);
+    if (reviewsResult.error) throw reviewsResult.error;
 
-      if (!userError) {
-        users = userData ?? [];
-      }
-    }
+    const usersById = new Map(users.map((user) => [user.id, user]));
 
-    const formattedReports: TaskReport[] = await Promise.all(
-      reportData.map(async (report) => {
-        const creator = users.find((user) => user.id === report.created_by);
-        let image_url: string | null = null;
-        if (report.image_path) {
+    // Pembuatan signed URL untuk gambar juga dijalankan bersamaan.
+    const imageEntries = await Promise.all(
+      reportData
+        .filter((report) => Boolean(report.image_path))
+        .map(async (report) => {
           const { data: signedImage } = await supabase.storage
             .from("task-report-images")
-            .createSignedUrl(report.image_path, 300);
-          image_url = signedImage?.signedUrl ?? null;
-        }
+            .createSignedUrl(report.image_path!, 300);
 
-        return {
-          ...report,
-          image_url,
-          creatorName: creator?.name || "Pengguna",
-          creatorRole: creator?.role || "",
-        };
-      }),
+          return [report.id, signedImage?.signedUrl ?? null] as const;
+        }),
     );
+    const imageUrlsByReportId = new Map(imageEntries);
+
+    const formattedReports: TaskReport[] = reportData.map((report) => {
+      const creator = usersById.get(report.created_by);
+
+      return {
+        ...report,
+        image_url: imageUrlsByReportId.get(report.id) ?? null,
+        creatorName: creator?.name || "Pengguna",
+        creatorRole: creator?.role || "",
+      };
+    });
 
     setReports(formattedReports);
 
-    const reportIds = reportData.map((report) => report.id);
     if (reportIds.length) {
-      const { data: reviewData, error: reviewError } = await supabase
-        .from("task_report_reviews")
-        .select("report_id, review_status, feedback, reviewed_by, updated_at")
-        .in("report_id", reportIds);
-      if (reviewError) throw reviewError;
       const reviewMap: Record<string, TaskReportReview> = {};
-      (reviewData ?? []).forEach((review) => {
+      (reviewsResult.data ?? []).forEach((review) => {
         reviewMap[review.report_id] = review as TaskReportReview;
       });
       setReviews(reviewMap);
@@ -1253,12 +1258,14 @@ export default function TaskReportsPage() {
   );
 }
 
+const dateFormatter = new Intl.DateTimeFormat("id-ID", {
+  day: "2-digit",
+  month: "long",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 function formatDate(date: string) {
-  return new Intl.DateTimeFormat("id-ID", {
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(date));
+  return dateFormatter.format(new Date(date));
 }

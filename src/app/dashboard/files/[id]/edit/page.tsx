@@ -252,6 +252,14 @@ export default function EditFilePage() {
     let active = true;
 
     async function loadProjectTasks() {
+      // Staff tidak dapat mengubah proyek maupun tugas pada halaman edit.
+      // Karena itu, daftar tugas tidak perlu dimuat untuk role Staff.
+      if (role === "Staff") {
+        setTasks([]);
+        setLoadingTasks(false);
+        return;
+      }
+
       if (!projectId) {
         setTasks([]);
         return;
@@ -503,7 +511,6 @@ export default function EditFilePage() {
       }
 
       router.push("/dashboard/files?success=updated");
-      router.refresh();
     } catch (err) {
       if (newStoragePath) {
         const { error: cleanupError } = await supabase.storage

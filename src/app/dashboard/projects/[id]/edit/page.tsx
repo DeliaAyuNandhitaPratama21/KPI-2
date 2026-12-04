@@ -126,7 +126,6 @@ export default function EditProjectPage() {
 
   const [userRole, setUserRole] = useState("");
   const [currentUserId, setCurrentUserId] = useState("");
-  const [currentUserName, setCurrentUserName] = useState("");
 
   const [clients, setClients] = useState<Client[]>([]);
   const [projectManagers, setProjectManagers] = useState<User[]>([]);
@@ -186,7 +185,7 @@ export default function EditProjectPage() {
 
         const { data: profile, error: profileError } = await supabase
           .from("users")
-          .select("id, name, role")
+          .select("id, role")
           .eq("id", user.id)
           .single();
 
@@ -210,8 +209,15 @@ export default function EditProjectPage() {
           managersResult,
           staffResult,
           statusesResult,
+          membersResult,
         ] = await Promise.all([
-          supabase.from("projects").select("*").eq("id", projectId).single(),
+          supabase
+            .from("projects")
+            .select(
+              "client_id, project_name, project_type, description, pic_id, pic, start_date, deadline, status_id, progress, public_token, public_visibility",
+            )
+            .eq("id", projectId)
+            .single(),
 
           supabase
             .from("clients")
@@ -235,12 +241,12 @@ export default function EditProjectPage() {
             .from("project_statuses")
             .select("id, name")
             .order("sort_order"),
-        ]);
 
-        const membersResult = await supabase
-          .from("project_members")
-          .select("user_id")
-          .eq("project_id", projectId);
+          supabase
+            .from("project_members")
+            .select("user_id")
+            .eq("project_id", projectId),
+        ]);
 
         if (cancelled) return;
 
@@ -261,7 +267,6 @@ export default function EditProjectPage() {
 
         setUserRole(role);
         setCurrentUserId(user.id);
-        setCurrentUserName(profile.name || "");
 
         setClients(clientsResult.data || []);
         setProjectManagers(managersResult.data || []);
@@ -273,9 +278,11 @@ export default function EditProjectPage() {
         setProjectType(project.project_type || "");
         setDescription(project.description || "");
         setPicId(project.pic_id || "");
-        setSelectedStaffIds(
-          (membersResult.data || []).map((member) => member.user_id),
+        const loadedStaffIds = (membersResult.data || []).map(
+          (member) => member.user_id,
         );
+
+        setSelectedStaffIds(loadedStaffIds);
         setStartDate(project.start_date || "");
         setDeadline(project.deadline || "");
         setStatusId(project.status_id == null ? "" : String(project.status_id));
@@ -287,9 +294,7 @@ export default function EditProjectPage() {
           projectType: project.project_type || "",
           description: project.description || "",
           picId: project.pic_id || "",
-          selectedStaffIds: (membersResult.data || [])
-            .map((member) => member.user_id)
-            .sort(),
+          selectedStaffIds: [...loadedStaffIds].sort(),
           startDate: project.start_date || "",
           deadline: project.deadline || "",
           statusId: project.status_id == null ? "" : String(project.status_id),
@@ -435,7 +440,6 @@ export default function EditProjectPage() {
       }
 
       router.push("/dashboard/projects?updated=1");
-      router.refresh();
     } catch (err) {
       setError(
         err instanceof Error

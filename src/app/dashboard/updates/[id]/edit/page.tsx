@@ -400,7 +400,6 @@ export default function EditProjectUpdatePage() {
       }
 
       router.push("/dashboard/updates?success=updated");
-      router.refresh();
     } catch (submitError) {
       console.error("Gagal memperbarui pembaruan proyek:", submitError);
 

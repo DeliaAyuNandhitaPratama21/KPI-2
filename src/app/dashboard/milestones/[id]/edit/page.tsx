@@ -526,7 +526,6 @@ export default function EditMilestonePage() {
       }
 
       router.push(`/dashboard/milestones?success=deleted&expanded=${originalProjectId}`);
-      router.refresh();
     } catch (err) {
       console.error("Terjadi kesalahan saat menghapus milestone:", err);
 

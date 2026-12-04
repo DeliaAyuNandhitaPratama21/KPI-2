@@ -1,6 +1,5 @@
-
 import { redirect } from "next/navigation";
-import { createClient } from "../../lib/supabase/server";
+import { getCurrentProfile } from "../../lib/supabase/current-profile";
 import Sidebar from "../../components/sidebar";
 import DashboardTopbar from "../../components/topbar";
 
@@ -9,25 +8,7 @@ export default async function DashboardLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const supabase = await createClient();
-
-  const { data, error } = await supabase.auth.getClaims();
-
-  if (error || !data?.claims) {
-    redirect("/login");
-  }
-
-  const userId = data.claims.sub;
-
-  if (!userId) {
-    redirect("/login");
-  }
-
-  const { data: profile } = await supabase
-    .from("users")
-    .select("name, email, role")
-    .eq("id", userId)
-    .single();
+  const profile = await getCurrentProfile();
 
   if (!profile) {
     redirect("/login");
@@ -53,8 +34,6 @@ export default async function DashboardLayout({
         }
       >
         <DashboardTopbar name={profile.name} role={profile.role} />
-
-        {/* PAGE CONTENT */}
         {children}
       </main>
     </div>
