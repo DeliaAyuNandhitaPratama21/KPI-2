@@ -14,7 +14,6 @@ type Update = {
     project_name: string;
     is_archived: boolean;
     pic_id: string | null;
-    pic: string | null;
   } | null;
 };
 
@@ -22,6 +21,7 @@ type User = {
   id: string;
   name: string;
   email: string;
+  role: string;
 };
 
 type UpdatesPageProps = {
@@ -31,17 +31,18 @@ type UpdatesPageProps = {
 };
 
 export default async function UpdatesPage({ searchParams }: UpdatesPageProps) {
+  // Staff tidak memiliki akses ke halaman Updates.
   const profile = await requireRole(["Admin", "Project Manager"]);
   const supabase = await createClient();
 
   const params = await searchParams;
   const search = params.search?.trim() || "";
 
-  // QUERY PEMBARUAN PROYEK: ADMIN SEMUA PROYEK AKTIF, PM PROYEK PIC-NYA.
+  // Admin melihat semua proyek aktif.
+  // PM hanya melihat update dari proyek yang PIC-nya adalah dirinya.
   let updateQuery = supabase
     .from("project_updates")
-    .select(
-      `
+    .select(`
       id,
       project_id,
       title,
@@ -52,11 +53,9 @@ export default async function UpdatesPage({ searchParams }: UpdatesPageProps) {
       projects!inner (
         project_name,
         is_archived,
-        pic_id,
-        pic
+        pic_id
       )
-    `,
-    )
+    `)
     .eq("projects.is_archived", false);
 
   if (profile.role === "Project Manager") {
@@ -81,7 +80,7 @@ export default async function UpdatesPage({ searchParams }: UpdatesPageProps) {
 
   const semuaPembaruan: Update[] = (updates ?? []) as unknown as Update[];
 
-  // PENCARIAN BERDASARKAN JUDUL UPDATE DAN NAMA PROYEK.
+  // Pencarian berdasarkan judul update dan nama proyek.
   const keyword = search.toLowerCase();
   const daftarPembaruan = semuaPembaruan.filter(
     (item) =>
@@ -89,7 +88,7 @@ export default async function UpdatesPage({ searchParams }: UpdatesPageProps) {
       (item.projects?.project_name ?? "").toLowerCase().includes(keyword),
   );
 
-  // AMBIL DATA PENGGUNA YANG MEMBUAT PEMBARUAN.
+  // Ambil data pengguna yang membuat update, termasuk role untuk menentukan hak akses.
   const idPengguna = Array.from(
     new Set(
       daftarPembaruan
@@ -103,7 +102,7 @@ export default async function UpdatesPage({ searchParams }: UpdatesPageProps) {
   if (idPengguna.length > 0) {
     const { data: users, error: usersError } = await supabase
       .from("users")
-      .select("id, name, email")
+      .select("id, name, email, role")
       .in("id", idPengguna);
 
     if (usersError) {

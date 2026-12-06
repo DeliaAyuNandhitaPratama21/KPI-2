@@ -141,7 +141,7 @@ export default function AddProjectUpdatePage() {
 
         if (cancelled) return;
 
-        // ADMIN, PROJECT MANAGER, DAN STAFF DAPAT MEMBUAT UPDATE.
+        // HANYA ADMIN DAN PROJECT MANAGER DAPAT MEMBUAT UPDATE.
         if (
           profileError ||
           !profile ||
@@ -258,6 +258,38 @@ export default function AddProjectUpdatePage() {
         throw new Error("Kamu tidak memiliki izin membuat pembaruan proyek.");
       }
 
+      // VERIFIKASI ULANG PROYEK SEBELUM INSERT.
+      // ADMIN: PROYEK HARUS MASIH AKTIF.
+      // PM: PROYEK HARUS MASIH AKTIF DAN PIC-NYA ADALAH DIRINYA.
+      let projectValidationQuery = supabase
+        .from("projects")
+        .select("id")
+        .eq("id", selectedProjectId)
+        .eq("is_archived", false);
+
+      if (currentRole === "Project Manager") {
+        projectValidationQuery = projectValidationQuery.eq("pic_id", user.id);
+      }
+
+      const { data: validProject, error: projectValidationError } =
+        await projectValidationQuery.maybeSingle();
+
+      if (projectValidationError) {
+        console.error(
+          "Gagal memverifikasi akses proyek:",
+          projectValidationError,
+        );
+        throw new Error("Gagal memverifikasi akses proyek. Silakan coba lagi.");
+      }
+
+      if (!validProject) {
+        throw new Error(
+          currentRole === "Project Manager"
+            ? "Proyek sudah tidak aktif atau bukan lagi menjadi tanggung jawabmu."
+            : "Proyek sudah tidak aktif atau tidak tersedia.",
+        );
+      }
+
       const finalClientVisible = clientVisible;
 
       // SIMPAN PEMBARUAN PROYEK
@@ -304,7 +336,9 @@ export default function AddProjectUpdatePage() {
         console.error("Activity log exception:", logError);
       }
 
-      router.push("/dashboard/updates?success=created");
+      router.push(
+        `/dashboard/updates?success=created&project_id=${insertedUpdate.project_id}`,
+      );
     } catch (submitError) {
       console.error("Gagal menyimpan pembaruan proyek:", submitError);
 
@@ -418,8 +452,8 @@ export default function AddProjectUpdatePage() {
           />
 
           <p className="text-xs leading-5 text-[#777777]">
-            Link preview website, desain, Drive, atau referensi lainnya. Jika diisi,
-            tombol link akan ditampilkan pada halaman proyek publik.
+            Link preview website, desain, Drive, atau referensi lainnya. Jika
+            diisi, tombol link akan ditampilkan pada halaman proyek publik.
           </p>
         </div>
 
@@ -443,8 +477,8 @@ export default function AddProjectUpdatePage() {
             </label>
 
             <p className="mt-1 text-sm leading-6 text-[#777777]">
-              Jika diaktifkan, pembaruan ini dapat dilihat klien melalui
-              halaman proyek publik.
+              Jika diaktifkan, pembaruan ini dapat dilihat klien melalui halaman
+              proyek publik.
             </p>
           </div>
         </div>

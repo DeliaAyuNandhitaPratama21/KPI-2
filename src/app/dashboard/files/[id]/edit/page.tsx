@@ -28,6 +28,10 @@ type FileRecord = {
   mime_type: string | null;
   file_size: number | null;
   client_visible: boolean;
+  uploader:
+    | { role: string | null }
+    | { role: string | null }[]
+    | null;
 };
 
 const TEXT = {
@@ -43,6 +47,9 @@ const TEXT = {
 const fieldClass = "flex flex-col gap-2";
 const formClass =
   "flex max-w-5xl flex-col gap-6 rounded-2xl border border-[#EEEEEE] bg-white p-5 shadow-[0_2px_10px_rgba(31,30,48,0.04)] sm:p-8";
+
+const deleteButtonClass =
+  "inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#DC2626] bg-[#fce2d3] px-3 py-1.5 text-sm font-normal text-[#DC2626] transition-colors hover:bg-[#f7d3c1] disabled:cursor-not-allowed disabled:opacity-50";
 
 function SelectArrow() {
   return (
@@ -77,6 +84,16 @@ function CustomSelect({
       <SelectArrow />
     </div>
   );
+}
+
+function getUploaderRole(
+  uploader: FileRecord["uploader"],
+): string | null {
+  if (Array.isArray(uploader)) {
+    return uploader[0]?.role ?? null;
+  }
+
+  return uploader?.role ?? null;
 }
 
 function BackLink() {
@@ -168,7 +185,7 @@ export default function EditFilePage() {
           supabase
             .from("files")
             .select(
-              "id, project_id, uploaded_by, task_id, file_name, storage_path, mime_type, file_size, client_visible",
+              "id, project_id, uploaded_by, task_id, file_name, storage_path, mime_type, file_size, client_visible, uploader:users!files_uploaded_by_fkey(role)",
             )
             .eq("id", fileId)
             .maybeSingle(),
@@ -187,6 +204,17 @@ export default function EditFilePage() {
         }
 
         if (profile.role === "Staff" && fileData.uploaded_by !== user.id) {
+          router.replace("/dashboard/files");
+          return;
+        }
+
+        // PM tidak boleh mengedit file Admin. Jika role pengunggah tidak terbaca, tolak akses.
+        const uploaderRole = getUploaderRole(fileData.uploader);
+        if (
+          profile.role === "Project Manager" &&
+          uploaderRole !== "Project Manager" &&
+          uploaderRole !== "Staff"
+        ) {
           router.replace("/dashboard/files");
           return;
         }
@@ -312,6 +340,20 @@ export default function EditFilePage() {
     setSuccess("");
   }
 
+  function handleRemoveReplacementFile() {
+    setReplacementFile(null);
+    setError("");
+    setSuccess("");
+
+    const fileInput = document.getElementById(
+      "file",
+    ) as HTMLInputElement | null;
+
+    if (fileInput) {
+      fileInput.value = "";
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
@@ -362,6 +404,18 @@ export default function EditFilePage() {
       // Staff hanya boleh mengganti file yang diunggah oleh akunnya sendiri.
       if (profile.role === "Staff" && record.uploaded_by !== user.id) {
         throw new Error("Kamu hanya dapat mengedit file yang kamu unggah sendiri.");
+      }
+
+      // PM hanya boleh mengedit file milik PM atau Staff, bukan file Admin.
+      const uploaderRole = getUploaderRole(record.uploader);
+      if (
+        profile.role === "Project Manager" &&
+        uploaderRole !== "Project Manager" &&
+        uploaderRole !== "Staff"
+      ) {
+        throw new Error(
+          "Project Manager tidak memiliki izin untuk mengedit file yang diunggah Admin atau pengunggah yang tidak diketahui.",
+        );
       }
 
       const { data: selectedProject, error: projectError } = await supabase
@@ -633,21 +687,67 @@ export default function EditFilePage() {
 
         {/* FILE */}
         <div className="rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] p-5">
-          <div className="flex flex-wrap items-center gap-3">
+          {/* FILE SAAT INI */}
+          <div className="rounded-xl border border-[#EEEEEE] bg-white p-4">
+            <p className="text-xs font-medium uppercase tracking-wider text-[#777777]">
+              File Saat Ini
+            </p>
+
+            <p className="mt-2 break-all text-sm font-medium text-[#1f1e30]">
+              {record?.file_name || (loadingPage ? "Memuat..." : "-")}
+            </p>
+
+            {record?.file_size !== null && record?.file_size !== undefined && (
+              <p className="mt-1 text-xs text-[#777777]">
+                {(record.file_size / (1024 * 1024)).toFixed(2)} MB
+              </p>
+            )}
+          </div>
+
+          {/* FILE PENGGANTI */}
+          <div className="mt-3 rounded-xl border border-[#EEEEEE] bg-white p-4">
+            <p className="text-xs font-medium uppercase tracking-wider text-[#777777]">
+              File Pengganti
+            </p>
+
+            {replacementFile ? (
+              <>
+                <p className="mt-2 break-all text-sm font-medium text-[#1f1e30]">
+                  {replacementFile.name}
+                </p>
+
+                <p className="mt-1 text-xs text-[#777777]">
+                  {(replacementFile.size / (1024 * 1024)).toFixed(2)} MB
+                </p>
+
+                <button
+                  type="button"
+                  onClick={handleRemoveReplacementFile}
+                  disabled={isFormDisabled}
+                  className={`mt-4 ${deleteButtonClass}`} 
+                >
+                  Hapus File Baru
+                </button>
+              </>
+            ) : (
+              <p className="mt-2 text-sm text-[#999999]">
+                Belum ada file pengganti dipilih.
+              </p>
+            )}
+          </div>
+
+          {/* PILIH FILE BARU */}
+          <div className="mt-4 flex flex-wrap items-center gap-3">
             <label
               htmlFor="file"
-              className={`inline-flex h-11 items-center justify-center rounded-xl !bg-[#B7FE1A] px-4 text-sm font-medium text-[#1f1e30] transition-colors hover:!bg-[#a8ed12] ${
-                isFormDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
+              className={`inline-flex h-11 items-center justify-center rounded-xl bg-[#B7FE1A] px-4 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] ${
+                isFormDisabled
+                  ? "cursor-not-allowed opacity-50"
+                  : "cursor-pointer"
               }`}
             >
               Pilih File Baru
             </label>
-
-            <span className="break-all text-sm text-[#777777]">
-              {replacementFile
-                ? replacementFile.name
-                : "Tidak ada file baru dipilih"}
-            </span>
 
             <input
               id="file"
@@ -658,37 +758,10 @@ export default function EditFilePage() {
             />
           </div>
 
-          <div className="mt-5 rounded-xl border border-[#EEEEEE] bg-white p-4">
-            <p className="text-xs font-medium uppercase tracking-wider text-[#777777]">
-              File saat ini
-            </p>
-            <p className="mt-2 break-all text-sm font-medium text-[#1f1e30]">
-              {record?.file_name || (loadingPage ? "Memuat..." : "-")}
-            </p>
-            {record?.file_size !== null && record?.file_size !== undefined && (
-              <p className="mt-1 text-xs text-[#777777]">
-                {(record.file_size / (1024 * 1024)).toFixed(2)} MB
-              </p>
-            )}
-          </div>
-
-          {replacementFile && (
-            <div className="mt-3 rounded-xl border border-[#EEEEEE] bg-white p-4">
-              <p className="text-xs font-medium uppercase tracking-wider text-[#777777]">
-                File pengganti
-              </p>
-              <p className="mt-2 break-all text-sm font-medium text-[#1f1e30]">
-                {replacementFile.name}
-              </p>
-              <p className="mt-1 text-xs text-[#777777]">
-                {(replacementFile.size / (1024 * 1024)).toFixed(2)} MB
-              </p>
-            </div>
-          )}
-
-          <p className="mt-3 text-xs text-[#777777]">
-            Kosongkan pilihan file jika tidak ingin mengganti file yang
-            tersimpan. Ukuran file maksimal 50 MB.
+          <p className="mt-3 text-xs leading-5 text-[#777777]">
+            Pilih file baru jika ingin mengganti file yang tersimpan. File saat
+            ini tetap tersimpan sampai perubahan berhasil disimpan. Ukuran file
+            maksimal 50 MB.
           </p>
         </div>
 

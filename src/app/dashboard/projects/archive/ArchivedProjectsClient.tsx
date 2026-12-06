@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
 
 type Project = {
   id: number;
@@ -42,6 +43,7 @@ export default function ArchivedProjectsClient({
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const queryClient = useQueryClient();
 
   const [searchInput, setSearchInput] = useState(search);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
@@ -51,6 +53,10 @@ export default function ArchivedProjectsClient({
   // arsip selesai kembali ke posisi paling atas.
   useEffect(() => {
     if (searchParams.get("restored") !== "1") return;
+
+    // Proyek yang dipulihkan harus muncul kembali pada daftar Projects.
+    // Query arsip sendiri tetap dimuat ulang oleh Server Action redirect.
+    void queryClient.invalidateQueries({ queryKey: ["projects"] });
 
     let completed = false;
     let fallback: ReturnType<typeof setTimeout> | undefined;
@@ -87,7 +93,7 @@ export default function ArchivedProjectsClient({
         if (fallback) clearTimeout(fallback);
       };
     }
-  }, [searchParams, pathname, router]);
+  }, [searchParams, pathname, router, queryClient]);
 
   // Notifikasi hilang otomatis setelah 3 detik.
   useEffect(() => {

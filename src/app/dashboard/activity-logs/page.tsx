@@ -221,68 +221,25 @@ export default async function ActivityLogsPage() {
   // =====================================
   // PROJECT MANAGER:
   // 1. LOG MILIK PM SENDIRI
-  // 2. LOG DARI PROYEK YANG MENJADI PIC
+  // 2. LOG DENGAN PROJECT_MANAGER_ID
+  //    YANG SESUAI DENGAN ID PM
   // =====================================
   if (profile.role === "Project Manager") {
-    // Ambil log milik PM dan proyek PIC secara bersamaan.
-    const [ownLogsResult, projectsResult] = await Promise.all([
-      supabase
-        .from("activity_logs")
-        .select(activitySelect)
-        .eq("user_id", profile.id)
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("projects")
-        .select("id")
-        .eq("pic_id", profile.id),
-    ]);
+    const result = await supabase
+      .from("activity_logs")
+      .select(activitySelect)
+      .or(
+        `user_id.eq.${profile.id},project_manager_id.eq.${profile.id}`,
+      )
+      .order("created_at", { ascending: false });
 
-    if (ownLogsResult.error) {
-      error = ownLogsResult.error;
-    }
-
-    if (projectsResult.error) {
-      error = projectsResult.error;
-    }
-
-    const projectIds = projectsResult.data?.map((project) => project.id) ?? [];
-
-    let projectLogs: ActivityLog[] = [];
-
-    if (projectIds.length > 0) {
-      const projectLogsResult = await supabase
-        .from("activity_logs")
-        .select(activitySelect)
-        .in("project_id", projectIds)
-        .order("created_at", { ascending: false });
-
-      if (projectLogsResult.error) {
-        error = projectLogsResult.error;
-      }
-
-      projectLogs = (projectLogsResult.data ?? []) as ActivityLog[];
-    }
-
-    const ownLogs = (ownLogsResult.data ?? []) as ActivityLog[];
-
-    // Gabungkan log PM sendiri dan log proyek PIC.
-    // ID yang sama tidak akan ditampilkan dua kali.
-    const combinedLogs = [
-      ...ownLogs,
-      ...projectLogs,
-    ];
-
-    const uniqueLogs = Array.from(
-      new Map(combinedLogs.map((log) => [log.id, log])).values(),
-    );
-
-    logs = uniqueLogs.sort(
-      (a, b) =>
-        new Date(b.created_at).getTime() -
-        new Date(a.created_at).getTime(),
-    );
+    logs = (result.data ?? []) as ActivityLog[];
+    error = result.error;
   }
 
+  // =====================================
+  // ERROR HANDLING
+  // =====================================
   if (error) {
     return (
       <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
@@ -310,7 +267,7 @@ export default async function ActivityLogsPage() {
             Daftar Aktivitas
           </h2>
           <p className="mt-1 text-sm text-[#777777]">
-            {logs?.length ?? 0} aktivitas tercatat
+            {logs.length} aktivitas tercatat
           </p>
         </div>
 

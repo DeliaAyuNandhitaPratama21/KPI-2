@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getCurrentProfile } from "../../lib/supabase/current-profile";
 import Sidebar from "../../components/sidebar";
 import DashboardTopbar from "../../components/topbar";
+import QueryProvider from "../../components/providers/query-provider";
 
 export default async function DashboardLayout({
   children,
@@ -22,20 +23,24 @@ export default async function DashboardLayout({
     profile.role === "Admin" || profile.role === "Project Manager";
 
   return (
-    <div className="min-h-screen bg-[#f7f7f5] text-white">
-      <Sidebar name={profile.name} role={profile.role} />
+    <QueryProvider userId={profile.id}>
+      <div className="min-h-screen bg-[#f7f7f5] text-white">
+        <Sidebar name={profile.name} role={profile.role} />
 
-      <main
-        className="min-h-screen min-w-0 lg:ml-64"
-        style={
-          {
-            "--task-action-display": canManageTasks ? "inline-flex" : "none",
-          } as React.CSSProperties
-        }
-      >
-        <DashboardTopbar name={profile.name} role={profile.role} />
-        {children}
-      </main>
-    </div>
+        <main
+          className="min-h-screen min-w-0 lg:ml-64"
+          style={
+            {
+              "--task-action-display": canManageTasks
+                ? "inline-flex"
+                : "none",
+            } as React.CSSProperties
+          }
+        >
+          <DashboardTopbar name={profile.name} role={profile.role} />
+          {children}
+        </main>
+      </div>
+    </QueryProvider>
   );
 }

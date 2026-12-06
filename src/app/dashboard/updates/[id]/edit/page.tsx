@@ -1,3 +1,4 @@
+
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
@@ -84,7 +85,6 @@ export default function EditProjectUpdatePage() {
   const [supabase] = useState(() => createClient());
 
   const [projects, setProjects] = useState<Project[]>([]);
-  const [role, setRole] = useState("");
 
   const [projectId, setProjectId] = useState("");
   const [title, setTitle] = useState("");
@@ -153,12 +153,12 @@ export default function EditProjectUpdatePage() {
           return;
         }
 
-        setRole(profile.role);
-
         // MEMUAT UPDATE
         const { data: updateData, error: updateError } = await supabase
           .from("project_updates")
-          .select("id, project_id, title, content, link, client_visible, created_by")
+          .select(
+            "id, project_id, title, content, link, client_visible, created_by",
+          )
           .eq("id", updateId)
           .single();
 
@@ -172,6 +172,34 @@ export default function EditProjectUpdatePage() {
         }
 
         const update = updateData as ProjectUpdate;
+
+        // PM HANYA BOLEH MENGEDIT UPDATE YANG DIBUAT OLEH PM.
+        // UPDATE YANG DIBUAT ADMIN TIDAK BOLEH DIEDIT PM.
+        if (profile.role === "Project Manager") {
+          if (!update.created_by) {
+            redirecting = true;
+            router.replace("/dashboard/updates");
+            return;
+          }
+
+          const { data: creator, error: creatorError } = await supabase
+            .from("users")
+            .select("role")
+            .eq("id", update.created_by)
+            .maybeSingle();
+
+          if (cancelled) return;
+
+          if (
+            creatorError ||
+            !creator ||
+            creator.role !== "Project Manager"
+          ) {
+            redirecting = true;
+            router.replace("/dashboard/updates");
+            return;
+          }
+        }
 
         // MEMUAT PROYEK YANG BOLEH DIAKSES.
         // ADMIN: SEMUA PROYEK AKTIF.
@@ -197,7 +225,7 @@ export default function EditProjectUpdatePage() {
 
         const allowedProjects = (projectData ?? []) as Project[];
 
-        // Pastikan pembaruan berada pada proyek yang boleh diakses.
+        // PASTIKAN UPDATE BERADA PADA PROYEK YANG BOLEH DIAKSES.
         if (
           !allowedProjects.some(
             (project) => String(project.id) === String(update.project_id),
@@ -303,7 +331,9 @@ export default function EditProjectUpdatePage() {
       // MEMUAT DATA UPDATE LAMA
       const { data: oldUpdate, error: oldUpdateError } = await supabase
         .from("project_updates")
-        .select("id, project_id, title, content, link, client_visible, created_by")
+        .select(
+          "id, project_id, title, content, link, client_visible, created_by",
+        )
         .eq("id", updateId)
         .single();
 
@@ -311,34 +341,68 @@ export default function EditProjectUpdatePage() {
         throw new Error("Data pembaruan proyek tidak ditemukan.");
       }
 
-      // PM HANYA BOLEH MENGEDIT PEMBARUAN PADA PROYEK MILIKNYA.
+      // PM HANYA BOLEH MENYIMPAN PERUBAHAN PADA UPDATE BUATAN PM.
       if (currentRole === "Project Manager") {
-        const { data: ownedProjects, error: ownershipError } = await supabase
-          .from("projects")
-          .select("id")
-          .eq("pic_id", user.id)
-          .in("id", [oldUpdate.project_id, projectId])
-          .eq("is_archived", false);
-
-        if (ownershipError) {
-          throw new Error("Gagal memverifikasi kepemilikan proyek.");
+        if (!oldUpdate.created_by) {
+          throw new Error(
+            "Kamu tidak memiliki izin mengedit pembaruan ini.",
+          );
         }
 
-        const ownedProjectIds = new Set(
-          (ownedProjects ?? []).map((project) => String(project.id)),
-        );
+        const { data: creator, error: creatorError } = await supabase
+          .from("users")
+          .select("role")
+          .eq("id", oldUpdate.created_by)
+          .maybeSingle();
 
         if (
-          !ownedProjectIds.has(String(oldUpdate.project_id)) ||
-          !ownedProjectIds.has(String(projectId))
+          creatorError ||
+          !creator ||
+          creator.role !== "Project Manager"
         ) {
           throw new Error(
-            "Kamu hanya dapat mengedit pembaruan pada proyek yang menjadi tanggung jawabmu.",
+            "Kamu tidak dapat mengedit pembaruan yang dibuat oleh Admin.",
           );
         }
       }
 
-      // ADMIN DAN PM DAPAT MENGUBAH VISIBILITAS KLIEN.
+      // VERIFIKASI ULANG PROYEK ASAL DAN TUJUAN SAAT MENYIMPAN.
+      // KEDUANYA HARUS MASIH AKTIF.
+      // PM HANYA BOLEH MENGAKSES PROYEK MILIKNYA.
+      let projectAccessQuery = supabase
+        .from("projects")
+        .select("id")
+        .in("id", [oldUpdate.project_id, projectId])
+        .eq("is_archived", false);
+
+      if (currentRole === "Project Manager") {
+        projectAccessQuery = projectAccessQuery.eq("pic_id", user.id);
+      }
+
+      const { data: accessibleProjects, error: projectAccessError } =
+        await projectAccessQuery;
+
+      if (projectAccessError) {
+        throw new Error("Gagal memverifikasi akses dan status proyek.");
+      }
+
+      const accessibleProjectIds = new Set(
+        (accessibleProjects ?? []).map((project) => String(project.id)),
+      );
+
+      if (
+        !accessibleProjectIds.has(String(oldUpdate.project_id)) ||
+        !accessibleProjectIds.has(String(projectId))
+      ) {
+        throw new Error(
+          currentRole === "Project Manager"
+            ? "Kamu hanya dapat mengedit pembaruan pada proyek aktif yang menjadi tanggung jawabmu."
+            : "Pembaruan hanya dapat dipindahkan ke proyek yang masih aktif.",
+        );
+      }
+
+      // ADMIN DAN PM DAPAT MENGUBAH VISIBILITAS KLIEN
+      // SELAMA MEMILIKI HAK AKSES TERHADAP UPDATE TERSEBUT.
       const updatePayload = {
         project_id: projectId,
         title: title.trim(),
@@ -580,34 +644,34 @@ export default function EditProjectUpdatePage() {
           />
 
           <p className="text-xs leading-5 text-[#777777]">
-            Link preview website, desain, Drive, atau referensi lainnya. Jika diisi,
-            tombol link akan ditampilkan pada halaman proyek publik.
+            Link preview website, desain, Drive, atau referensi lainnya. Jika
+            diisi, tombol link akan ditampilkan pada halaman proyek publik.
           </p>
         </div>
 
         {/* VISIBILITAS KLIEN */}
         <div className="flex items-start gap-3 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] p-4">
-            <input
-              id="clientVisible"
-              type="checkbox"
-              checked={clientVisible}
-              onChange={(e) => setClientVisible(e.target.checked)}
-              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[#B7FE1A]"
-              disabled={saving}
-              aria-label="Tampilkan kepada Klien"
-            />
+          <input
+            id="clientVisible"
+            type="checkbox"
+            checked={clientVisible}
+            onChange={(e) => setClientVisible(e.target.checked)}
+            className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[#B7FE1A]"
+            disabled={saving}
+            aria-label="Tampilkan kepada Klien"
+          />
 
-            <div>
-              <p className="text-sm font-medium text-[#1f1e30]">
-                Tampilkan kepada Klien
-              </p>
+          <div>
+            <p className="text-sm font-medium text-[#1f1e30]">
+              Tampilkan kepada Klien
+            </p>
 
-              <p className="mt-1 text-sm leading-6 text-[#777777]">
-                Jika diaktifkan, pembaruan ini akan ditampilkan pada halaman
-                proyek yang dapat diakses klien.
-              </p>
-            </div>
+            <p className="mt-1 text-sm leading-6 text-[#777777]">
+              Jika diaktifkan, pembaruan ini akan ditampilkan pada halaman
+              proyek yang dapat diakses klien.
+            </p>
           </div>
+        </div>
 
         {/* TOMBOL AKSI */}
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "../../../lib/supabase/client";
@@ -280,7 +280,6 @@ export function ProjectDeleteNotification({
   const [pendingNotification, setPendingNotification] = useState(false);
   const [queuedMessage, setQueuedMessage] = useState("");
   const [message, setMessage] = useState("");
-  const [isRefreshing, startTransition] = useTransition();
 
   useEffect(() => {
     if (initialMessage) {
@@ -319,10 +318,7 @@ export function ProjectDeleteNotification({
       setQueuedMessage(customEvent.detail?.message || "Aksi proyek berhasil.");
       setPendingNotification(true);
 
-      // Perbarui daftar proyek terlebih dahulu.
-      startTransition(() => {
-        router.refresh();
-      });
+      // ProjectsClient menangani invalidasi cache React Query melalui event ini.
     }
 
     window.addEventListener(
@@ -347,7 +343,7 @@ export function ProjectDeleteNotification({
   }, [router]);
 
   useEffect(() => {
-    if (!pendingNotification || isRefreshing) return;
+    if (!pendingNotification) return;
 
     let fallbackTimeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -376,7 +372,7 @@ export function ProjectDeleteNotification({
       if (fallbackTimeout) clearTimeout(fallbackTimeout);
       window.removeEventListener("scrollend", showNotification);
     };
-  }, [pendingNotification, isRefreshing, queuedMessage]);
+  }, [pendingNotification, queuedMessage]);
 
   useEffect(() => {
     if (!message || pendingNotification) return;
@@ -406,7 +402,6 @@ export default function ProjectActions({
   canDelete,
   canArchive,
 }: ProjectActionsProps) {
-  const router = useRouter();
 
   const [deleting, setDeleting] = useState(false);
   const [archiving, setArchiving] = useState(false);

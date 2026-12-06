@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState, SelectHTMLAttributes } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "../../../../lib/supabase/client";
+import { useQueryClient } from "@tanstack/react-query";
 
 type Client = {
   id: string;
@@ -103,6 +104,7 @@ function CustomSelect({
 
 export default function NewProjectPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [supabase] = useState(() => createClient());
 
   const [clients, setClients] = useState<Client[]>([]);
@@ -191,6 +193,12 @@ export default function NewProjectPage() {
           ]);
 
         if (cancelled) return;
+
+        console.log("DEBUG KLIEN TAMBAH PROYEK:", {
+          data: clientsResult.data,
+          error: clientsResult.error,
+          jumlah: clientsResult.data?.length,
+        });
 
         if (clientsResult.error) throw new Error(clientsResult.error.message);
         if (managersResult.error) throw new Error(managersResult.error.message);
@@ -308,6 +316,9 @@ export default function NewProjectPage() {
 
       if (insertError) throw new Error(insertError.message);
 
+      // Tandai cache daftar proyek sebagai perlu diperbarui setelah proyek berhasil dibuat.
+      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+
       // Simpan seluruh Staff terpilih sebagai anggota proyek.
       if (userRole === "Project Manager" && selectedStaffIds.length > 0) {
         const members = selectedStaffIds.map((staffId) => ({
@@ -328,7 +339,6 @@ export default function NewProjectPage() {
       }
 
       router.push("/dashboard/projects?created=1");
-      router.refresh();
     } catch (err) {
       setError(
         err instanceof Error

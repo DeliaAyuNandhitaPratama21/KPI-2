@@ -175,11 +175,19 @@ export default function NewTaskPage() {
           return;
         }
 
-        const projectsResult = await supabase
+        let projectsQuery = supabase
           .from("projects")
           .select("id, project_name, pic_id")
-          .eq("is_archived", false)
-          .order("created_at", { ascending: false });
+          .eq("is_archived", false);
+
+        // Project Manager hanya dapat membuat tugas pada proyek yang menjadi tanggung jawabnya.
+        if (profile.role === "Project Manager") {
+          projectsQuery = projectsQuery.eq("pic_id", user.id);
+        }
+
+        const projectsResult = await projectsQuery.order("created_at", {
+          ascending: false,
+        });
 
         if (cancelled) return;
 

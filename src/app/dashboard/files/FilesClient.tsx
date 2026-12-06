@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { createClient } from "../../../lib/supabase/client";
 import { createActivityLog } from "../../../lib/activity-log";
 
@@ -55,7 +54,6 @@ const downloadButtonClass =
 const deleteButtonClass =
   "inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#DC2626] bg-[#fce2d3] px-3 py-1.5 text-sm font-normal text-[#DC2626] transition-colors hover:bg-[#f7d3c1] disabled:cursor-not-allowed disabled:opacity-50";
 
-
 const updateDateFormatter = new Intl.DateTimeFormat("id-ID", {
   day: "2-digit",
   month: "short",
@@ -66,9 +64,15 @@ function formatDate(date: string) {
   return updateDateFormatter.format(new Date(date));
 }
 
-export default function FilesClient({ initialRole }: { initialRole: string }) {
-  const router = useRouter();
+type FilesClientProps = {
+  initialRole: string;
+  userId: string;
+};
+
+export default function FilesClient({ initialRole, userId }: FilesClientProps) {
   const [supabase] = useState(() => createClient());
+  const role = initialRole;
+  const currentUserId = userId;
 
   const [files, setFiles] = useState<FileRecord[]>([]);
   const [searchInput, setSearchInput] = useState("");
@@ -159,10 +163,7 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
       window.removeEventListener("scrollend", showNotification);
     };
   }, [pendingDeleteSuccess]);
-  const [role, setRole] = useState(initialRole);
-  const [currentUserId, setCurrentUserId] = useState("");
-
-  // CHECK ROLE + LOAD FILES
+  // LOAD FILES MENGGUNAKAN USER DAN ROLE DARI SERVER COMPONENT.
   useEffect(() => {
     let isMounted = true;
 
@@ -171,39 +172,7 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
       setError("");
 
       try {
-        const {
-          data: { user },
-          error: userError,
-        } = await supabase.auth.getUser();
-
-        if (userError || !user) {
-          router.replace("/login");
-          return;
-        }
-
-        const { data: profile, error: profileError } = await supabase
-          .from("users")
-          .select("role")
-          .eq("id", user.id)
-          .single();
-
-        if (profileError || !profile) {
-          router.replace("/dashboard");
-          return;
-        }
-
-        const allowedRoles = ["Admin", "Project Manager", "Staff"];
-
-        if (!allowedRoles.includes(profile.role)) {
-          router.replace("/dashboard");
-          return;
-        }
-
-        if (isMounted) {
-          setRole(profile.role);
-          setCurrentUserId(user.id);
-          await loadFiles(profile.role, user.id);
-        }
+        await loadFiles(initialRole, userId, () => isMounted);
       } catch (err) {
         if (isMounted) {
           setError(
@@ -224,13 +193,18 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
     return () => {
       isMounted = false;
     };
+    // loadFiles menggunakan client Supabase yang stabil dari useState.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router, supabase]);
+  }, [initialRole, userId, supabase]);
 
   // LOAD FILES DARI PROYEK AKTIF.
   // Staff hanya melihat file yang terhubung dengan tugas yang ditugaskan kepadanya.
   // LOAD FILES DARI PROYEK AKTIF.
-  async function loadFiles(currentRole: string, currentUserId: string) {
+  async function loadFiles(
+    currentRole: string,
+    currentUserId: string,
+    isActive: () => boolean = () => true,
+  ) {
     setError("");
 
     let assignedTaskIds: string[] = [];
@@ -248,10 +222,15 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
       assignedTaskIds = (assignedTasks || []).map((task) => task.id);
 
       if (assignedTaskIds.length === 0) {
-        setFiles([]);
+        if (isActive()) setFiles([]);
         return;
       }
     }
+
+    // Admin dan PM memakai inner join agar file dari proyek arsip tidak ikut.
+    // Staff tetap memakai relasi biasa dan mengikuti pembatasan RLS yang ada.
+    const projectRelation =
+      currentRole === "Staff" ? "projects" : "projects!inner";
 
     let query = supabase.from("files").select(
       `
@@ -265,7 +244,7 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
       file_size,
       client_visible,
       created_at,
-      projects (
+      ${projectRelation} (
         project_name,
         is_archived
       ),
@@ -298,7 +277,9 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
       throw new Error(`Gagal memuat daftar file: ${error.message}`);
     }
 
-    setFiles((data || []) as unknown as FileRecord[]);
+    if (isActive()) {
+      setFiles((data || []) as unknown as FileRecord[]);
+    }
   }
 
   // FORMAT SIZE
@@ -315,7 +296,6 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
 
     return `${(size / (1024 * 1024)).toFixed(1)} MB`;
   }
-
 
   // GET PROJECT
   function getProject(projects: FileRecord["projects"]) {
@@ -369,31 +349,25 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
   const projectGroups = useMemo(
     () =>
       Array.from(
-        filteredFiles.reduce(
-          (groups, file) => {
-            const project = getProject(file.projects);
-            const existing = groups.get(file.project_id);
+        filteredFiles.reduce((groups, file) => {
+          const project = getProject(file.projects);
+          const existing = groups.get(file.project_id);
 
-            if (existing) {
-              existing.files.push(file);
-            } else {
-              groups.set(file.project_id, {
-                projectId: file.project_id,
-                projectName:
-                  role === "Staff"
-                    ? "Proyek terkait tugas"
-                    : project?.project_name || "Proyek tanpa nama",
-                files: [file],
-              });
-            }
+          if (existing) {
+            existing.files.push(file);
+          } else {
+            groups.set(file.project_id, {
+              projectId: file.project_id,
+              projectName:
+                role === "Staff"
+                  ? "Proyek terkait tugas"
+                  : project?.project_name || "Proyek tanpa nama",
+              files: [file],
+            });
+          }
 
-            return groups;
-          },
-          new Map<
-            string,
-            { projectId: string; projectName: string; files: FileRecord[] }
-          >(),
-        ),
+          return groups;
+        }, new Map<string, { projectId: string; projectName: string; files: FileRecord[] }>()),
       )
         .map(([, group]) => group)
         .sort((a, b) => a.projectName.localeCompare(b.projectName, "id")),
@@ -592,14 +566,20 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
   async function confirmDelete() {
     if (!deleteTarget || deletingId) return;
 
-    // Admin dan PM mengikuti izin yang sudah ada.
-    // Staff hanya boleh menghapus file yang diunggah oleh dirinya sendiri.
-    // RLS tetap menjadi pengamanan utama di database.
-    const isOwnStaffFile =
-      role === "Staff" && deleteTarget.uploaded_by === currentUserId;
+    // Validasi hak hapus berdasarkan role dan pengunggah file.
+    const uploader = getUploader(deleteTarget.uploader);
 
-    if (role !== "Admin" && role !== "Project Manager" && !isOwnStaffFile) {
-      setDeleteError("Kamu hanya bisa menghapus file yang kamu unggah sendiri.");
+    const canDelete =
+      role === "Admin" ||
+      (role === "Project Manager" && uploader?.role !== "Admin") ||
+      (role === "Staff" && deleteTarget.uploaded_by === currentUserId);
+
+    if (!canDelete) {
+      setDeleteError(
+        role === "Project Manager"
+          ? "Project Manager tidak dapat menghapus file yang diunggah Admin."
+          : "Kamu hanya bisa menghapus file yang kamu unggah sendiri.",
+      );
       return;
     }
 
@@ -888,11 +868,17 @@ export default function FilesClient({ initialRole }: { initialRole: string }) {
                               const canManage =
                                 role === "Admin" || role === "Project Manager";
                               const canEdit =
-                                canManage ||
-                                (role === "Staff" && file.uploaded_by === currentUserId);
+                                role === "Admin" ||
+                                (role === "Project Manager" &&
+                                  uploader?.role !== "Admin") ||
+                                (role === "Staff" &&
+                                  file.uploaded_by === currentUserId);
                               const canDelete =
-                                canManage ||
-                                (role === "Staff" && file.uploaded_by === currentUserId);
+                                role === "Admin" ||
+                                (role === "Project Manager" &&
+                                  uploader?.role !== "Admin") ||
+                                (role === "Staff" &&
+                                  file.uploaded_by === currentUserId);
 
                               return (
                                 <tr

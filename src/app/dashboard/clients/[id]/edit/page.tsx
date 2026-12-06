@@ -1,8 +1,10 @@
+
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { createClient } from "../../../../../lib/supabase/client";
 import { createActivityLog } from "../../../../../lib/activity-log";
 
@@ -67,6 +69,8 @@ function BackLink({ isArchived }: { isArchived: boolean }) {
 export default function EditClientPage() {
   const params = useParams();
   const router = useRouter();
+  const queryClient = useQueryClient();
+
   const clientId = Number(params.id);
 
   const [client, setClient] = useState<ClientData | null>(null);
@@ -107,6 +111,8 @@ export default function EditClientPage() {
     : "/dashboard/clients";
 
   useEffect(() => {
+    let cancelled = false;
+
     async function fetchClient() {
       if (!Number.isInteger(clientId) || clientId <= 0) {
         setErrorMessage("ID klien tidak valid.");
@@ -124,6 +130,8 @@ export default function EditClientPage() {
         .eq("id", clientId)
         .maybeSingle();
 
+      if (cancelled) return;
+
       if (error) {
         console.error("Gagal mengambil data klien:", error);
         setErrorMessage(`Gagal memuat data klien: ${error.message}`);
@@ -132,7 +140,9 @@ export default function EditClientPage() {
       }
 
       if (!data) {
-        setErrorMessage("Data klien tidak ditemukan atau tidak dapat diakses.");
+        setErrorMessage(
+          "Data klien tidak ditemukan atau tidak dapat diakses.",
+        );
         setLoading(false);
         return;
       }
@@ -146,6 +156,7 @@ export default function EditClientPage() {
       setEmail(clientData.email ?? "");
       setAddress(clientData.address ?? "");
       setNotes(clientData.notes ?? "");
+
       setInitialValues({
         companyName: clientData.company_name ?? "",
         contactPerson: clientData.contact_person ?? "",
@@ -159,10 +170,16 @@ export default function EditClientPage() {
     }
 
     fetchClient();
+
+    return () => {
+      cancelled = true;
+    };
   }, [clientId]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    if (saving) return;
 
     if (!companyName.trim()) {
       setErrorMessage("Nama klien wajib diisi.");
@@ -191,13 +208,15 @@ export default function EditClientPage() {
         .maybeSingle();
 
       if (error) throw new Error(error.message);
+
       if (!data) {
         throw new Error(
           "Data klien tidak berhasil diperbarui. Periksa kembali data dan izin akses.",
         );
       }
 
-      // Activity log bersifat best-effort: kegagalannya tidak membatalkan update.
+      // Activity log bersifat best-effort.
+      // Kegagalannya tidak membatalkan update.
       try {
         const logResult = await createActivityLog({
           action: "UPDATE_CLIENT",
@@ -215,9 +234,25 @@ export default function EditClientPage() {
         console.error("Gagal mencatat activity log:", logError);
       }
 
-      // Klien aktif kembali ke daftar dengan penanda notifikasi berhasil.
-      // Jika klien sedang diarsipkan, pertahankan tujuan kembali ke halaman arsip.
-      router.push(isArchived ? backUrl : "/dashboard/clients?updated=1");
+      // Perbarui seluruh variasi cache daftar klien,
+      // termasuk cache hasil pencarian.
+      await queryClient.invalidateQueries({
+        queryKey: ["clients"],
+      });
+
+      // Jika data klien berubah, informasi klien yang
+      // digunakan pada daftar proyek juga perlu diperbarui.
+      await queryClient.invalidateQueries({
+        queryKey: ["projects"],
+      });
+
+      // Klien aktif kembali ke daftar dengan notifikasi.
+      // Klien arsip tetap kembali ke halaman arsip.
+      router.push(
+        isArchived
+          ? backUrl
+          : "/dashboard/clients?updated=1",
+      );
     } catch (error) {
       setErrorMessage(
         error instanceof Error

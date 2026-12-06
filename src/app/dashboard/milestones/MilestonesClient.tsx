@@ -3,8 +3,109 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "../../../lib/supabase/client";
-import type { MilestoneRow } from "./page";
+
+export type MilestoneRow = {
+  id: string;
+  name: string;
+  description: string | null;
+  status: string | null;
+  due_date: string | null;
+  created_at: string;
+  client_visible: boolean;
+  projects: {
+    id: string;
+    project_name: string;
+    pic_id: string | null;
+    pic: {
+      name: string | null;
+      role: string | null;
+    } | null;
+  } | null;
+};
+
+const milestoneSelect = `
+  id,
+  name,
+  description,
+  status,
+  due_date,
+  created_at,
+  client_visible,
+  projects!inner (
+    id,
+    project_name,
+    pic_id,
+    pic:users!projects_pic_id_fkey (
+      name,
+      role
+    )
+  )
+`;
+
+async function fetchMilestones(
+  supabase: ReturnType<typeof createClient>,
+  isStaff: boolean,
+  currentUserId: string,
+) {
+  let assignedProjectIds: string[] = [];
+
+  // Staff hanya dapat melihat milestone dari proyek yang memiliki
+  // task yang ditugaskan kepadanya.
+  if (isStaff) {
+    const { data: assignedTasks, error: taskError } = await supabase
+      .from("tasks")
+      .select("project_id")
+      .eq("assigned_to", currentUserId);
+
+    if (taskError) {
+      throw taskError;
+    }
+
+    assignedProjectIds = [
+      ...new Set(
+        (assignedTasks ?? [])
+          .map((task) => task.project_id)
+          .filter((projectId) => projectId !== null && projectId !== undefined)
+          .map((projectId) => String(projectId)),
+      ),
+    ];
+
+    // Tidak perlu mengambil milestone jika Staff belum memiliki task.
+    if (assignedProjectIds.length === 0) {
+      return {
+        allMilestones: [],
+        milestones: [],
+      };
+    }
+  }
+
+  let milestoneQuery = supabase
+    .from("milestones")
+    .select(milestoneSelect)
+    .eq("projects.is_archived", false);
+
+  if (isStaff) {
+    milestoneQuery = milestoneQuery.in("project_id", assignedProjectIds);
+  }
+
+  const { data, error } = await milestoneQuery.order("due_date", {
+    ascending: true,
+  });
+
+  if (error) {
+    throw error;
+  }
+
+  const allMilestones = (data ?? []) as unknown as MilestoneRow[];
+
+  // Data disimpan satu kali di React Query. Pencarian dilakukan secara lokal.
+  return {
+    allMilestones,
+    milestones: allMilestones,
+  };
+}
 
 type ProjectGroup = {
   id: string;
@@ -15,10 +116,7 @@ type ProjectGroup = {
 };
 
 type Props = {
-  milestones: MilestoneRow[];
-  allMilestones: MilestoneRow[];
   search: string;
-  hasError: boolean;
   isStaff: boolean;
   isAdmin: boolean;
   currentUserId: string;
@@ -236,23 +334,15 @@ function getProjectIcon() {
 }
 
 export default function MilestonesClient({
-  milestones: initialMilestones,
-  allMilestones: initialAllMilestones,
   search,
-  hasError,
   isStaff,
   isAdmin,
   currentUserId,
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
+  const queryClient = useQueryClient();
   const [supabase] = useState(() => createClient());
-
-  const [milestones, setMilestones] =
-    useState<MilestoneRow[]>(initialMilestones);
-
-  const [allMilestones, setAllMilestones] =
-    useState<MilestoneRow[]>(initialAllMilestones);
 
   const [searchInput, setSearchInput] = useState(search);
   const [expandedProjects, setExpandedProjects] = useState<string[]>([]);
@@ -266,6 +356,43 @@ export default function MilestonesClient({
   const [pendingDeleteNotification, setPendingDeleteNotification] =
     useState(false);
   const [pendingSuccessMessage, setPendingSuccessMessage] = useState("");
+
+  const normalizedSearch = search.replace(/[,%()\\]/g, "").trim();
+
+  const {
+    data,
+    isLoading,
+    isError,
+  } = useQuery({
+    queryKey: ["milestones", currentUserId, isStaff, isAdmin],
+    queryFn: () => fetchMilestones(supabase, isStaff, currentUserId),
+    staleTime: Infinity,
+    gcTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: 1,
+  });
+
+  const allMilestones = data?.allMilestones ?? [];
+
+  // Filter nama milestone dan nama proyek tanpa request tambahan ke Supabase.
+  const milestones = useMemo(() => {
+    const keyword = normalizedSearch.toLocaleLowerCase();
+
+    if (!keyword) return allMilestones;
+
+    return allMilestones.filter((milestone) => {
+      const milestoneName = milestone.name?.toLocaleLowerCase() ?? "";
+      const projectName =
+        milestone.projects?.project_name?.toLocaleLowerCase() ?? "";
+
+      return (
+        milestoneName.includes(keyword) || projectName.includes(keyword)
+      );
+    });
+  }, [allMilestones, normalizedSearch]);
+
+  const hasError = isError;
 
   // Pulihkan dropdown proyek setelah kembali dari halaman tambah/edit.
   // ID proyek dikirim melalui parameter URL "expanded".
@@ -293,6 +420,11 @@ export default function MilestonesClient({
 
     if (message) {
       setPendingSuccessMessage(message);
+
+      void queryClient.invalidateQueries({
+        queryKey: ["milestones", currentUserId],
+      });
+
       params.delete("success");
     }
 
@@ -300,7 +432,7 @@ export default function MilestonesClient({
     const queryString = params.toString();
     const cleanUrl = queryString ? `${pathname}?${queryString}` : pathname;
     window.history.replaceState(window.history.state, "", cleanUrl);
-  }, [pathname]);
+  }, [pathname, queryClient, currentUserId]);
 
   // Scroll ke atas terlebih dahulu, lalu tampilkan notifikasi selama 3 detik.
   useEffect(() => {
@@ -371,18 +503,12 @@ export default function MilestonesClient({
   const canDeleteMilestone = (milestone: MilestoneRow) =>
     isAdmin || (!isStaff && milestone.projects?.pic_id === currentUserId);
 
-  // Sinkronkan data ketika hasil pencarian dari server berubah.
-  useEffect(() => {
-    setMilestones(initialMilestones);
-    setAllMilestones(initialAllMilestones);
-  }, [initialMilestones, initialAllMilestones]);
-
   // Sinkronkan input ketika parameter URL berubah.
   useEffect(() => {
     setSearchInput(search);
   }, [search]);
 
-  // SERVER-SIDE SEARCH DENGAN DEBOUNCE 500 MS.
+  // SEARCH DENGAN DEBOUNCE 500 MS; DATA DIAMBIL MELALUI REACT QUERY.
   useEffect(() => {
     const keyword = searchInput.trim();
 
@@ -517,20 +643,25 @@ export default function MilestonesClient({
         );
       }
 
-      setMilestones((current) =>
-        current.map((item) =>
-          item.id === milestone.id
-            ? { ...item, client_visible: newVisibility }
-            : item,
-        ),
-      );
+      queryClient.setQueriesData<
+        { milestones: MilestoneRow[]; allMilestones: MilestoneRow[] }
+      >(
+        { queryKey: ["milestones", currentUserId] },
+        (current) => {
+          if (!current) return current;
 
-      setAllMilestones((current) =>
-        current.map((item) =>
-          item.id === milestone.id
-            ? { ...item, client_visible: newVisibility }
-            : item,
-        ),
+          const updateVisibility = (items: MilestoneRow[]) =>
+            items.map((item) =>
+              item.id === milestone.id
+                ? { ...item, client_visible: newVisibility }
+                : item,
+            );
+
+          return {
+            milestones: updateVisibility(current.milestones),
+            allMilestones: updateVisibility(current.allMilestones),
+          };
+        },
       );
 
       setVisibilityTarget(null);
@@ -539,7 +670,6 @@ export default function MilestonesClient({
           ? "Milestone berhasil ditampilkan kepada client."
           : "Milestone berhasil disembunyikan dari client.",
       );
-      router.refresh();
     } catch (error) {
       console.error("Gagal mengubah visibilitas milestone:", error);
       window.alert("Gagal mengubah visibilitas milestone.");
@@ -581,12 +711,22 @@ export default function MilestonesClient({
         );
       }
 
-      setMilestones((current) =>
-        current.filter((item) => item.id !== milestoneId),
-      );
+      queryClient.setQueriesData<
+        { milestones: MilestoneRow[]; allMilestones: MilestoneRow[] }
+      >(
+        { queryKey: ["milestones", currentUserId] },
+        (current) => {
+          if (!current) return current;
 
-      setAllMilestones((current) =>
-        current.filter((item) => item.id !== milestoneId),
+          return {
+            milestones: current.milestones.filter(
+              (item) => item.id !== milestoneId,
+            ),
+            allMilestones: current.allMilestones.filter(
+              (item) => item.id !== milestoneId,
+            ),
+          };
+        },
       );
 
       const projectId = deleteTarget.projects?.id;
@@ -599,7 +739,6 @@ export default function MilestonesClient({
       }
       // Milestone sudah dihapus dari daftar lokal sebelum proses scroll dimulai.
       setPendingDeleteNotification(true);
-      router.refresh();
     } catch (error) {
       console.error("Gagal menghapus milestone:", error);
       setDeleteError(
@@ -711,7 +850,13 @@ export default function MilestonesClient({
           </p>
         </div>
 
-        {hasError ? (
+        {isLoading ? (
+          <div className="px-5 py-12 text-center">
+            <p className="text-sm text-[#777777]">
+              Memuat data milestone...
+            </p>
+          </div>
+        ) : hasError ? (
           <div className="px-5 py-12 text-center">
             <p className="text-sm font-medium text-red-600">
               Gagal memuat data milestone
@@ -731,11 +876,9 @@ export default function MilestonesClient({
 
                 // Statistik dihitung dari seluruh milestone proyek.
                 const totalMilestones = project.allMilestones.length;
-                const {
-                  completedCount,
-                  progress,
-                  deadline,
-                } = getProjectStats(project.allMilestones);
+                const { completedCount, progress, deadline } = getProjectStats(
+                  project.allMilestones,
+                );
 
                 return (
                   <section
@@ -863,7 +1006,6 @@ export default function MilestonesClient({
                                       </p>
                                     )}
                                   </td>
-
 
                                   {/* STATUS */}
                                   <td className="px-7 py-4">

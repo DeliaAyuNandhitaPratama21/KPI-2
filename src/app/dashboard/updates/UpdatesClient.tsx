@@ -23,6 +23,7 @@ type User = {
   id: string;
   name: string;
   email: string;
+  role: string;
 };
 
 type Props = {
@@ -43,7 +44,12 @@ const TEXT = {
     "inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-4 text-sm font-[500] text-[#1f1e30] transition-colors hover:bg-[#a8ed12] sm:w-[130px]",
 };
 
-export default function UpdatesClient({ updates, users, search, role }: Props) {
+export default function UpdatesClient({
+  updates,
+  users,
+  search,
+  role,
+}: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const [supabase] = useState(() => createClient());
@@ -257,14 +263,36 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
     );
   };
 
-  // Admin dan Project Manager mengelola update proyek.
+  // Admin dapat mengelola semua update.
+  // PM dapat mengelola update yang dibuat oleh PM (termasuk PM lain),
+  // selama proyeknya termasuk proyek PIC PM tersebut.
+  // Update buatan Admin atau pembuat yang tidak diketahui tidak dapat dikelola PM.
   const canManageUpdates = role === "Admin" || role === "Project Manager";
   const canCreateUpdates = canManageUpdates;
-  const canDeleteUpdates = canManageUpdates;
+
+  const isCreatedByProjectManager = (item: Update) => {
+    if (!item.created_by) return false;
+
+    const creator = petaPengguna.get(item.created_by);
+    return creator?.role === "Project Manager";
+  };
+
+  const canEditUpdate = (item: Update) =>
+    role === "Admin" ||
+    (role === "Project Manager" && isCreatedByProjectManager(item));
+
+  const canDeleteUpdate = (item: Update) =>
+    role === "Admin" ||
+    (role === "Project Manager" && isCreatedByProjectManager(item));
+
+  // Mengubah visibilitas juga merupakan UPDATE, sehingga mengikuti batasan yang sama.
+  const canChangeVisibility = (item: Update) =>
+    role === "Admin" ||
+    (role === "Project Manager" && isCreatedByProjectManager(item));
 
   // KONFIRMASI UBAH VISIBILITAS PEMBARUAN
   const openVisibilityDialog = (item: Update) => {
-    if (!canManageUpdates || loadingId !== null) return;
+    if (!canChangeVisibility(item) || loadingId !== null) return;
     setVisibilityError("");
     setVisibilityTarget(item);
   };
@@ -276,7 +304,11 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
   };
 
   const toggleVisibility = async () => {
-    if (!canManageUpdates || !visibilityTarget || loadingId !== null) return;
+    if (
+      !visibilityTarget ||
+      !canChangeVisibility(visibilityTarget) ||
+      loadingId !== null
+    ) return;
 
     const item = visibilityTarget;
     const newVisibility = !item.client_visible;
@@ -327,7 +359,7 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
 
   // HAPUS PEMBARUAN
   const openDeleteDialog = (item: Update) => {
-    if (!canDeleteUpdates || loadingId !== null) return;
+    if (!canDeleteUpdate(item) || loadingId !== null) return;
     setDeleteError("");
     setDeleteTarget(item);
   };
@@ -339,7 +371,11 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
   };
 
   const deleteUpdate = async () => {
-    if (!canDeleteUpdates || !deleteTarget || loadingId !== null) return;
+    if (
+      !deleteTarget ||
+      !canDeleteUpdate(deleteTarget) ||
+      loadingId !== null
+    ) return;
 
     const target = deleteTarget;
     setLoadingId(target.id);
@@ -571,6 +607,7 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
                               const pengguna = item.created_by
                                 ? petaPengguna.get(item.created_by)
                                 : null;
+
                               return (
                                 <tr
                                   key={item.id}
@@ -608,7 +645,7 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
 
                                   <td className="px-5 py-4 align-middle">
                                     <div className="flex h-full items-center">
-                                      {canManageUpdates ? (
+                                      {canChangeVisibility(item) ? (
                                         <VisibilityToggle
                                           checked={Boolean(item.client_visible)}
                                           disabled={loadingId === item.id}
@@ -635,22 +672,24 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
                                   {canManageUpdates && (
                                     <td className="px-5 py-4 text-center">
                                       <div className="flex items-center justify-center gap-3">
-                                        <Link
-                                          href={`/dashboard/updates/${item.id}/edit`}
-                                          onClick={() =>
-                                            sessionStorage.setItem(
-                                              "updates-expanded-projects",
-                                              JSON.stringify(
-                                                expandedProjectIds,
-                                              ),
-                                            )
-                                          }
-                                          className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#65A30D] bg-[#f1ffcc] px-3 py-1.5 text-sm font-normal text-[#65A30D] transition-colors hover:bg-[#e7f7b8]"
-                                        >
-                                          Edit
-                                        </Link>
+                                        {canEditUpdate(item) && (
+                                          <Link
+                                            href={`/dashboard/updates/${item.id}/edit`}
+                                            onClick={() =>
+                                              sessionStorage.setItem(
+                                                "updates-expanded-projects",
+                                                JSON.stringify(
+                                                  expandedProjectIds,
+                                                ),
+                                              )
+                                            }
+                                            className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#65A30D] bg-[#f1ffcc] px-3 py-1.5 text-sm font-normal text-[#65A30D] transition-colors hover:bg-[#e7f7b8]"
+                                          >
+                                            Edit
+                                          </Link>
+                                        )}
 
-                                        {canDeleteUpdates && (
+                                        {canDeleteUpdate(item) && (
                                           <button
                                             type="button"
                                             onClick={() =>
@@ -710,7 +749,7 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
       </section>
 
       {/* POPUP KONFIRMASI VISIBILITAS PEMBARUAN */}
-      {visibilityTarget && canManageUpdates && (
+      {visibilityTarget && canChangeVisibility(visibilityTarget) && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 py-6 backdrop-blur-sm"
           onMouseDown={(event) => {
@@ -790,7 +829,7 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
       )}
 
       {/* POPUP KONFIRMASI HAPUS PEMBARUAN */}
-      {deleteTarget && canDeleteUpdates && (
+      {deleteTarget && canDeleteUpdate(deleteTarget) && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 py-6 backdrop-blur-sm"
           onMouseDown={(event) => {

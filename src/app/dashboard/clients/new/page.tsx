@@ -1,8 +1,10 @@
+
 "use client";
 
 import { FormEvent, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { createClient } from "../../../../lib/supabase/client";
 import { createActivityLog } from "../../../../lib/activity-log";
 
@@ -55,6 +57,7 @@ function BackLink() {
 
 export default function NewClientPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   const [companyName, setCompanyName] = useState("");
   const [contactPerson, setContactPerson] = useState("");
@@ -102,8 +105,8 @@ export default function NewClientPage() {
         throw new Error("Data klien gagal disimpan. Silakan coba lagi.");
       }
 
-      // Activity log bersifat best-effort:
-      // kegagalannya tidak membatalkan penambahan klien.
+      // Activity log bersifat best-effort.
+      // Kegagalannya tidak membatalkan penambahan klien.
       try {
         const logResult = await createActivityLog({
           action: "CREATE_CLIENT",
@@ -115,11 +118,20 @@ export default function NewClientPage() {
         });
 
         if (logResult.error) {
-          console.error("Gagal mencatat aktivitas:", logResult.error.message);
+          console.error(
+            "Gagal mencatat aktivitas:",
+            logResult.error.message,
+          );
         }
       } catch (logError) {
         console.error("Gagal mencatat aktivitas:", logError);
       }
+
+      // Invalidasi seluruh variasi cache Clients,
+      // termasuk cache berdasarkan kata pencarian.
+      await queryClient.invalidateQueries({
+        queryKey: ["clients"],
+      });
 
       router.push("/dashboard/clients?created=1");
     } catch (err) {

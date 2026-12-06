@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { createClient } from "../../../lib/supabase/client";
 
@@ -71,17 +72,84 @@ export default function TasksClient({
   currentUserId,
 }: TasksClientProps) {
   const [supabase] = useState(() => createClient());
+  const queryClient = useQueryClient();
+
+  // Cache dipisahkan berdasarkan pengguna dan role agar data antar akun tidak tercampur.
+  const tasksQueryKey = [
+    "tasks",
+    currentUserId,
+    isStaff,
+    isAdmin,
+    isProjectManager,
+  ] as const;
 
   const canManageTasks = isAdmin || isProjectManager;
   const canManageTask = (task: Task) =>
     isAdmin || (isProjectManager && task.projects?.pic_id === currentUserId);
   const canDeleteTask = (task: Task) => canManageTask(task);
 
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const {
+    data: tasks = [],
+    error: taskQueryError,
+    refetch: refetchTasks,
+  } = useQuery<Task[], Error>({
+    queryKey: tasksQueryKey,
+    queryFn: async () => {
+      let taskQuery = supabase
+        .from("tasks")
+        .select(
+          `
+          id,
+          title,
+          description,
+          priority,
+          status,
+          deadline,
+          client_visible,
+          assigned_to,
+          projects!inner (
+            id,
+            project_name,
+            is_archived,
+            pic_id
+          ),
+          milestones (
+            id,
+            name,
+            sort_order
+          )
+        `,
+        )
+        .eq("projects.is_archived", false);
+
+      if (isStaff) {
+        taskQuery = taskQuery.eq("assigned_to", currentUserId);
+      } else if (isProjectManager) {
+        taskQuery = taskQuery.eq("projects.pic_id", currentUserId);
+      } else if (!isAdmin) {
+        taskQuery = taskQuery.eq("id", -1);
+      }
+
+      const { data, error } = await taskQuery.order("created_at", {
+        ascending: false,
+      });
+
+      if (error) {
+        console.error("Gagal mengambil data tugas:", error);
+        throw new Error(error.message);
+      }
+
+      return (data ?? []) as unknown as Task[];
+    },
+  });
+
+  // Jika refetch background gagal tetapi cache masih tersedia, pertahankan data lama.
+  const errorMessage = taskQueryError && tasks.length === 0
+    ? taskQueryError.message
+    : "";
+
   const [search, setSearch] = useState("");
   const [expandedProjects, setExpandedProjects] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState("");
   const [visibilityError, setVisibilityError] = useState("");
   const [deleteError, setDeleteError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
@@ -113,11 +181,12 @@ export default function TasksClient({
       setSuccessMessage("Laporan tugas berhasil ditambahkan.");
 
     if (success) {
+      void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
       params.delete("success");
       const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`;
       window.history.replaceState({}, "", cleanUrl);
     }
-  }, []);
+  }, [queryClient, currentUserId, isStaff, isAdmin, isProjectManager]);
 
   useEffect(() => {
     if (!successMessage) return;
@@ -125,85 +194,6 @@ export default function TasksClient({
     const timeout = window.setTimeout(() => setSuccessMessage(""), 3500);
     return () => window.clearTimeout(timeout);
   }, [successMessage]);
-  // AMBIL DATA TUGAS SESUAI ROLE PENGGUNA.
-  useEffect(() => {
-    let cancelled = false;
-
-    async function fetchTasks() {
-      setLoading(true);
-      setErrorMessage("");
-
-      try {
-        let taskQuery = supabase
-          .from("tasks")
-          .select(
-            `
-            id,
-            title,
-            description,
-            priority,
-            status,
-            deadline,
-            client_visible,
-            assigned_to,
-            projects!inner (
-              id,
-              project_name,
-              is_archived,
-              pic_id
-            ),
-            milestones (
-              id,
-              name,
-              sort_order
-            )
-          `,
-          )
-          .eq("projects.is_archived", false);
-
-        if (isStaff) {
-          taskQuery = taskQuery.eq("assigned_to", currentUserId);
-        } else if (isProjectManager) {
-          taskQuery = taskQuery.eq("projects.pic_id", currentUserId);
-        } else if (!isAdmin) {
-          taskQuery = taskQuery.eq("id", -1);
-        }
-
-        const { data, error } = await taskQuery.order("created_at", {
-          ascending: false,
-        });
-
-        if (cancelled) return;
-
-        if (error) {
-          console.error("Gagal mengambil data tugas:", error);
-          setErrorMessage(error.message);
-          setTasks([]);
-        } else {
-          setTasks((data ?? []) as unknown as Task[]);
-        }
-      } catch (error) {
-        if (cancelled) return;
-
-        console.error("Terjadi kesalahan saat mengambil data tugas:", error);
-        setErrorMessage(
-          error instanceof Error
-            ? error.message
-            : "Terjadi kesalahan saat memuat data tugas.",
-        );
-        setTasks([]);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-
-    fetchTasks();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [supabase, isStaff, isAdmin, isProjectManager, currentUserId]);
-
   // PENCARIAN BERDASARKAN TUGAS, PROYEK, TAHAPAN, STATUS, DAN PRIORITAS.
   const keyword = search.trim().toLocaleLowerCase("id-ID");
 
@@ -304,8 +294,8 @@ export default function TasksClient({
 
     setVisibilityError("");
 
-    setTasks((prev) =>
-      prev.map((item) =>
+    queryClient.setQueryData<Task[]>(tasksQueryKey, (previous = []) =>
+      previous.map((item) =>
         item.id === task.id ? { ...item, client_visible: newValue } : item,
       ),
     );
@@ -321,8 +311,8 @@ export default function TasksClient({
       if (error) {
         console.error("Gagal mengubah visibilitas tugas:", error);
 
-        setTasks((prev) =>
-          prev.map((item) =>
+        queryClient.setQueryData<Task[]>(tasksQueryKey, (previous = []) =>
+          previous.map((item) =>
             item.id === task.id
               ? { ...item, client_visible: previousValue }
               : item,
@@ -342,8 +332,8 @@ export default function TasksClient({
     } catch (error) {
       console.error("Visibility update error:", error);
 
-      setTasks((prev) =>
-        prev.map((item) =>
+      queryClient.setQueryData<Task[]>(tasksQueryKey, (previous = []) =>
+        previous.map((item) =>
           item.id === task.id
             ? { ...item, client_visible: previousValue }
             : item,
@@ -398,7 +388,9 @@ export default function TasksClient({
         return;
       }
 
-      setTasks((prev) => prev.filter((item) => item.id !== task.id));
+      queryClient.setQueryData<Task[]>(tasksQueryKey, (previous = []) =>
+        previous.filter((item) => item.id !== task.id),
+      );
       setDeleteTarget(null);
       setSuccessMessage("Tugas berhasil dihapus.");
     } catch (error) {
@@ -528,7 +520,7 @@ export default function TasksClient({
 
             <button
               type="button"
-              onClick={() => window.location.reload()}
+              onClick={() => void refetchTasks()}
               className="mt-5 rounded-xl bg-[#1f1e30] px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-[#333247]"
             >
               Coba Lagi

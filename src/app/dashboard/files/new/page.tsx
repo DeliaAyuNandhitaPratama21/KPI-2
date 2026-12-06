@@ -323,7 +323,6 @@ export default function NewFilePage() {
     setTaskId(value);
     setError("");
     setSuccess("");
-
   }
 
   // FILE CHANGE
@@ -423,7 +422,7 @@ export default function NewFilePage() {
         ? clientVisible
         : false;
 
-      const taskIdForUpload = taskId || null;
+      const taskIdForUpload = !taskId || taskId === "none" ? null : taskId;
 
       if (currentIsStaff && !taskIdForUpload) {
         throw new Error("Staff wajib memilih tugas.");
@@ -727,27 +726,22 @@ export default function NewFilePage() {
             value={taskId}
             onChange={(e) => handleTaskChange(e.target.value)}
             required={isStaff}
-            disabled={
-              loading ||
-              loadingProjects ||
-              loadingTasks ||
-              !projectId ||
-              tasks.length === 0
-            }
+            disabled={loading || loadingProjects || loadingTasks || !projectId}
           >
             <option value="" disabled hidden>
               {loadingTasks
                 ? "Memuat tugas..."
-                : isStaff
-                  ? tasks.length === 0
-                    ? "Tidak ada tugas yang ditugaskan"
-                    : "Pilih tugas"
-                  : !projectId
-                    ? "Pilih proyek terlebih dahulu"
-                    : tasks.length === 0
-                      ? "Tidak ada tugas pada proyek ini"
-                      : "File tidak terkait tugas"}
+                : !projectId
+                  ? "Pilih proyek terlebih dahulu"
+                  : isStaff
+                    ? tasks.length === 0
+                      ? "Tidak ada tugas yang ditugaskan"
+                      : "Pilih tugas"
+                    : "Pilih tugas atau tanpa tugas"}
             </option>
+
+            {/* Hanya Admin dan PM yang bisa memilih tanpa tugas */}
+            {!isStaff && <option value="none">Tanpa Tugas</option>}
 
             {tasks
               .filter((task) => String(task.project_id) === String(projectId))

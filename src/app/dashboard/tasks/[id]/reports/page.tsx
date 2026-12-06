@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { createClient } from "../../../../../lib/supabase/client";
 import { createActivityLog } from "../../../../../lib/activity-log";
+import { useQueryClient } from "@tanstack/react-query";
 
 type Task = {
   id: number;
@@ -50,13 +51,13 @@ export default function TaskReportsPage() {
   const router = useRouter();
   const params = useParams();
   const taskId = Number(params.id);
+  const queryClient = useQueryClient();
 
   const [supabase] = useState(() => createClient());
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
-  const [savingReportVisibilityId, setSavingReportVisibilityId] = useState<string | null>(null);
   const [statusDraft, setStatusDraft] = useState("Pending");
 
   const [task, setTask] = useState<Task | null>(null);
@@ -102,9 +103,17 @@ export default function TaskReportsPage() {
   const isStaff = role === "Staff";
   const isProjectManager = role === "Project Manager";
 
-  const canCreateReport = isStaff && task?.assigned_to === currentUserId;
+  // Task terkunci jika salah satu laporannya sudah disetujui PM/Admin.
+  const hasApprovedReport = reports.some(
+    (report) => reviews[report.id]?.review_status === "Disetujui",
+  );
 
-  const canUpdateTaskStatus = isStaff && task?.assigned_to === currentUserId;
+  // Staff tidak dapat membuat laporan baru setelah ada laporan yang disetujui.
+  const canCreateReport =
+    isStaff && task?.assigned_to === currentUserId && !hasApprovedReport;
+
+  const canUpdateTaskStatus =
+    isStaff && task?.assigned_to === currentUserId && !hasApprovedReport;
 
   const canManageReport = (report: TaskReport) =>
     isStaff &&
@@ -114,7 +123,9 @@ export default function TaskReportsPage() {
 
   const hasEditChanges = editingId
     ? (() => {
-        const originalReport = reports.find((report) => report.id === editingId);
+        const originalReport = reports.find(
+          (report) => report.id === editingId,
+        );
         return originalReport
           ? content.trim() !== originalReport.content ||
               !!selectedImage ||
@@ -143,15 +154,14 @@ export default function TaskReportsPage() {
     // Data pengguna dan peninjauan tidak saling bergantung, jadi muat bersamaan.
     const [usersResult, reviewsResult] = await Promise.all([
       userIds.length
-        ? supabase
-            .from("users")
-            .select("id, name, role")
-            .in("id", userIds)
+        ? supabase.from("users").select("id, name, role").in("id", userIds)
         : Promise.resolve({ data: [], error: null }),
       reportIds.length
         ? supabase
             .from("task_report_reviews")
-            .select("report_id, review_status, feedback, reviewed_by, updated_at")
+            .select(
+              "report_id, review_status, feedback, reviewed_by, updated_at",
+            )
             .in("report_id", reportIds)
         : Promise.resolve({ data: [], error: null }),
     ]);
@@ -321,7 +331,16 @@ export default function TaskReportsPage() {
   }, [loadData]);
 
   async function handleStatusUpdate() {
-    if (!task || !canUpdateTaskStatus || savingStatus) return;
+    if (!task || savingStatus) return;
+
+    if (hasApprovedReport) {
+      setErrorMessage(
+        "Status tugas tidak dapat diubah karena laporan sudah disetujui PM/Admin.",
+      );
+      return;
+    }
+
+    if (!canUpdateTaskStatus) return;
 
     // Gulir ke atas agar notifikasi hasil penyimpanan langsung terlihat.
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -390,6 +409,10 @@ export default function TaskReportsPage() {
         current ? { ...current, status: updatedTask.status } : current,
       );
       setStatusDraft(updatedTask.status || "Pending");
+
+      // Perbarui daftar tugas karena cache React Query disimpan tanpa kedaluwarsa otomatis.
+      await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+
       setSuccessMessage("Status tugas berhasil diperbarui.");
 
       const { error: logError } = await createActivityLog({
@@ -422,11 +445,15 @@ export default function TaskReportsPage() {
     }
   }
 
-  async function handleReportVisibilityUpdate(report: TaskReport, nextVisibility: boolean) {
-    if ((!isAdmin && !isProjectManager) || savingReportVisibilityId) return;
-    setSavingReportVisibilityId(report.id);
+  async function handleReportVisibilityUpdate(
+    report: TaskReport,
+    nextVisibility: boolean,
+  ) {
+    if (!isAdmin && !isProjectManager) return;
+
     setErrorMessage("");
     setSuccessMessage("");
+
     try {
       const { data: updatedReport, error } = await supabase
         .from("task_reports")
@@ -434,22 +461,50 @@ export default function TaskReportsPage() {
         .eq("id", report.id)
         .select("id, client_visible")
         .single();
-      if (error || !updatedReport) throw error || new Error("Visibilitas laporan gagal diperbarui.");
 
-      setReports((current) => current.map((item) => item.id === report.id ? { ...item, client_visible: updatedReport.client_visible } : item));
-      setSuccessMessage(nextVisibility ? "Laporan ditampilkan kepada klien." : "Laporan disembunyikan dari klien.");
+      if (error || !updatedReport) {
+        throw error || new Error("Visibilitas laporan gagal diperbarui.");
+      }
+
+      setReports((current) =>
+        current.map((item) =>
+          item.id === report.id
+            ? { ...item, client_visible: updatedReport.client_visible }
+            : item,
+        ),
+      );
+
+      setSuccessMessage(
+        nextVisibility
+          ? "Laporan ditampilkan kepada klien."
+          : "Laporan disembunyikan dari klien.",
+      );
+
       const { error: logError } = await createActivityLog({
         action: "UPDATE_TASK",
         description: `${nextVisibility ? "Menampilkan" : "Menyembunyikan"} laporan tugas kepada client`,
         projectId: task?.project_id,
-        metadata: { task_id: report.task_id, report_id: report.id, old_data: { client_visible: report.client_visible }, new_data: { client_visible: updatedReport.client_visible } },
+        metadata: {
+          task_id: report.task_id,
+          report_id: report.id,
+          old_data: { client_visible: report.client_visible },
+          new_data: { client_visible: updatedReport.client_visible },
+        },
       });
-      if (logError) console.error("Gagal mencatat aktivitas visibilitas laporan:", logError);
+
+      if (logError) {
+        console.error(
+          "Gagal mencatat aktivitas visibilitas laporan:",
+          logError,
+        );
+      }
     } catch (error) {
       console.error("Gagal mengubah visibilitas laporan:", error);
-      setErrorMessage(error instanceof Error ? error.message : "Gagal mengubah visibilitas laporan.");
-    } finally {
-      setSavingReportVisibilityId(null);
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Gagal mengubah visibilitas laporan.",
+      );
     }
   }
 
@@ -837,14 +892,31 @@ export default function TaskReportsPage() {
                   </button>
                 </div>
               ) : (
-                <p className="mt-1 text-sm text-[#1f1e30]">
-                  {task.status === "In Progress"
-                    ? "Berjalan"
-                    : task.status === "Completed"
-                      ? "Selesai"
-                      : "Belum Dimulai"}
-                </p>
+                <>
+                  <div className="mt-2 flex min-h-[54px] w-full items-center rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] px-4 py-3 text-sm text-[#1f1e30]">
+                    {task.status === "In Progress"
+                      ? "Berjalan"
+                      : task.status === "Completed"
+                        ? "Selesai"
+                        : "Belum Dimulai"}
+                  </div>
+
+                  {hasApprovedReport && (
+                    <p className="mt-2 text-xs text-[#777777]">
+                      Status tugas tidak dapat diubah karena laporan sudah
+                      disetujui PM/Admin.
+                    </p>
+                  )}
+                </>
               )}
+            </div>
+          )}
+
+          {isStaff && hasApprovedReport && (
+            <div className="mt-6 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] px-4 py-3">
+              <p className="text-sm text-[#777777]">
+                Laporan baru tidak dapat dibuat karena laporan tugas sudah disetujui PM/Admin.
+              </p>
             </div>
           )}
 
@@ -958,7 +1030,11 @@ export default function TaskReportsPage() {
 
                   <button
                     type="submit"
-                    disabled={saving || !content.trim() || (editingId !== null && !hasEditChanges)}
+                    disabled={
+                      saving ||
+                      !content.trim() ||
+                      (editingId !== null && !hasEditChanges)
+                    }
                     className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#B7FE1A] px-5 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
                   >
                     {saving
@@ -1050,32 +1126,65 @@ export default function TaskReportsPage() {
                   <div className="mt-5 rounded-xl border border-[#EEEEEE] bg-white p-4 sm:p-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm font-semibold text-[#1f1e30]">Peninjauan PM/Admin</h3>
-                        <span className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium text-[#1f1e30] ${(reviews[report.id]?.review_status ?? "Belum Ditinjau") === "Disetujui" ? "bg-[#E8F5C8]" : (reviews[report.id]?.review_status ?? "Belum Ditinjau") === "Perlu Perbaikan" ? "bg-[#fce2d3]" : "bg-[#feefd2]"}`}>
-                          {reviews[report.id]?.review_status ?? "Belum Ditinjau"}
+                        <h3 className="text-sm font-semibold text-[#1f1e30]">
+                          Peninjauan
+                        </h3>
+                        <span
+                          className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium text-[#1f1e30] ${(reviews[report.id]?.review_status ?? "Belum Ditinjau") === "Disetujui" ? "bg-[#E8F5C8]" : (reviews[report.id]?.review_status ?? "Belum Ditinjau") === "Perlu Perbaikan" ? "bg-[#fce2d3]" : "bg-[#feefd2]"}`}
+                        >
+                          {reviews[report.id]?.review_status ??
+                            "Belum Ditinjau"}
                         </span>
                       </div>
-                      {(isAdmin || isProjectManager) && editingReviewId !== report.id && (
-                        <button type="button" onClick={() => {
-                          setReviewDrafts((prev) => ({ ...prev, [report.id]: { status: reviews[report.id]?.review_status ?? "Belum Ditinjau", feedback: reviews[report.id]?.feedback ?? "" } }));
-                          setEditingReviewId(report.id);
-                        }} className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#65A30D] bg-[#f1ffcc] px-3 py-1.5 text-sm font-normal text-[#65A30D] transition-colors hover:bg-[#e7f7b8]">
-                          Tinjau
-                        </button>
-                      )}
+                      {(isAdmin || isProjectManager) &&
+                        editingReviewId !== report.id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReviewDrafts((prev) => ({
+                                ...prev,
+                                [report.id]: {
+                                  status:
+                                    reviews[report.id]?.review_status ??
+                                    "Belum Ditinjau",
+                                  feedback: reviews[report.id]?.feedback ?? "",
+                                },
+                              }));
+                              setEditingReviewId(report.id);
+                            }}
+                            className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#65A30D] bg-[#f1ffcc] px-3 py-1.5 text-sm font-normal text-[#65A30D] transition-colors hover:bg-[#e7f7b8]"
+                          >
+                            Tinjau
+                          </button>
+                        )}
                     </div>
-                    {(isAdmin || isProjectManager) ? (
+                    {isAdmin || isProjectManager ? (
                       editingReviewId === report.id ? (
                         <div className="mt-4 space-y-4">
                           <div>
-                            <label className="mb-2 block text-sm font-medium text-[#1f1e30]">Status peninjauan</label>
+                            <label className="mb-2 block text-sm font-medium text-[#1f1e30]">
+                              Status peninjauan
+                            </label>
                             <div className="relative">
                               <select
-                                value={reviewDrafts[report.id]?.status ?? "Belum Ditinjau"}
-                                onChange={(e) => setReviewDrafts((prev) => ({ ...prev, [report.id]: { status: e.target.value, feedback: prev[report.id]?.feedback ?? "" } }))}
+                                value={
+                                  reviewDrafts[report.id]?.status ??
+                                  "Belum Ditinjau"
+                                }
+                                onChange={(e) =>
+                                  setReviewDrafts((prev) => ({
+                                    ...prev,
+                                    [report.id]: {
+                                      status: e.target.value,
+                                      feedback: prev[report.id]?.feedback ?? "",
+                                    },
+                                  }))
+                                }
                                 className="h-[54px] w-full appearance-none rounded-xl border border-[#EEEEEE] bg-white px-4 pr-10 text-sm font-normal text-[#1f1e30] outline-none transition-colors focus:border-[#1f1e30]"
                               >
-                                <option>Belum Ditinjau</option><option>Perlu Perbaikan</option><option>Disetujui</option>
+                                <option>Belum Ditinjau</option>
+                                <option>Perlu Perbaikan</option>
+                                <option>Disetujui</option>
                               </select>
                               <svg
                                 className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#777777]"
@@ -1092,32 +1201,55 @@ export default function TaskReportsPage() {
                             </div>
                           </div>
                           <div>
-                            <label className="mb-2 block text-sm font-medium text-[#1f1e30]">Feedback untuk Staff</label>
+                            <label className="mb-2 block text-sm font-medium text-[#1f1e30]">
+                              Feedback untuk Staff
+                            </label>
                             <textarea
                               value={reviewDrafts[report.id]?.feedback ?? ""}
-                              onChange={(e) => setReviewDrafts((prev) => ({ ...prev, [report.id]: { status: prev[report.id]?.status ?? "Belum Ditinjau", feedback: e.target.value } }))}
+                              onChange={(e) =>
+                                setReviewDrafts((prev) => ({
+                                  ...prev,
+                                  [report.id]: {
+                                    status:
+                                      prev[report.id]?.status ??
+                                      "Belum Ditinjau",
+                                    feedback: e.target.value,
+                                  },
+                                }))
+                              }
                               rows={3}
                               placeholder="Tulis feedback atau arahan perbaikan..."
                               className="w-full resize-y rounded-xl border border-[#EEEEEE] bg-white px-4 py-3 text-sm leading-6 text-[#1f1e30] outline-none transition-colors placeholder:text-[#999999] focus:border-[#1f1e30]"
                             />
                           </div>
-                  {(isAdmin || isProjectManager) && (
-                    <label htmlFor={`report-client-visible-${report.id}`} className={`mt-2 flex items-start gap-3 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] p-4 ${savingReportVisibilityId === report.id ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
-                      <input
-                        id={`report-client-visible-${report.id}`}
-                        type="checkbox"
-                        checked={report.client_visible}
-                        onChange={(event) => handleReportVisibilityUpdate(report, event.target.checked)}
-                        disabled={savingReportVisibilityId === report.id}
-                        className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#B7FE1A] disabled:cursor-not-allowed"
-                      />
-                      <div>
-                        <p className="text-sm font-medium text-[#1f1e30]">Tampilkan laporan kepada klien</p>
-                        <p className="mt-1 text-sm leading-6 text-[#777777]">Laporan tugas Staff akan ditampilkan pada halaman proyek publik setelah disetujui. Catatan peninjauan tidak ditampilkan kepada klien.</p>
-                        {savingReportVisibilityId === report.id && <p className="mt-2 text-xs text-[#777777]">Menyimpan...</p>}
-                      </div>
-                    </label>
-                  )}
+                          {(isAdmin || isProjectManager) && (
+                            <div className="mt-2 flex items-start gap-3 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] p-4">
+                              <input
+                                id={`report-client-visible-${report.id}`}
+                                type="checkbox"
+                                checked={report.client_visible}
+                                onChange={(event) =>
+                                  handleReportVisibilityUpdate(
+                                    report,
+                                    event.target.checked,
+                                  )
+                                }
+                                aria-label="Tampilkan laporan kepada klien"
+                                className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#B7FE1A]"
+                              />
+                              <div>
+                                <p className="text-sm font-medium text-[#1f1e30]">
+                                  Tampilkan laporan kepada klien
+                                </p>
+                                <p className="mt-1 text-sm leading-6 text-[#777777]">
+                                  Laporan tugas Staff akan ditampilkan pada
+                                  halaman proyek publik setelah disetujui.
+                                  Catatan peninjauan tidak ditampilkan kepada
+                                  klien.
+                                </p>
+                              </div>
+                            </div>
+                          )}
                           <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
                             <button
                               type="button"
@@ -1125,8 +1257,11 @@ export default function TaskReportsPage() {
                                 setReviewDrafts((prev) => ({
                                   ...prev,
                                   [report.id]: {
-                                    status: reviews[report.id]?.review_status ?? "Belum Ditinjau",
-                                    feedback: reviews[report.id]?.feedback ?? "",
+                                    status:
+                                      reviews[report.id]?.review_status ??
+                                      "Belum Ditinjau",
+                                    feedback:
+                                      reviews[report.id]?.feedback ?? "",
                                   },
                                 }));
                                 setEditingReviewId(null);
@@ -1136,26 +1271,45 @@ export default function TaskReportsPage() {
                             >
                               Batal
                             </button>
-                            <button type="button" onClick={() => handleReviewSave(report)} disabled={savingReviewId === report.id} className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-4 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]">
-                              {savingReviewId === report.id ? "Menyimpan..." : "Simpan"}
+                            <button
+                              type="button"
+                              onClick={() => handleReviewSave(report)}
+                              disabled={savingReviewId === report.id}
+                              className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-4 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
+                            >
+                              {savingReviewId === report.id
+                                ? "Menyimpan..."
+                                : "Simpan"}
                             </button>
                           </div>
                         </div>
                       ) : (
                         <div className="mt-3">
                           <div className="mt-3">
-                            <p className="whitespace-pre-wrap break-words text-sm leading-6 text-[#555563]">{reviews[report.id]?.feedback || "Belum ada feedback."}</p>
+                            <p className="whitespace-pre-wrap break-words text-sm leading-6 text-[#555563]">
+                              {reviews[report.id]?.feedback ||
+                                "Belum ada feedback."}
+                            </p>
                           </div>
-
                         </div>
                       )
                     ) : (
                       <div className="mt-3">
                         <div className="rounded-lg border border-[#eeeeee] bg-white px-3 py-3">
-                          <p className="text-xs font-medium text-[#777777]">Feedback PM/Admin</p>
-                          <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-[#333333]">{reviews[report.id]?.feedback || "Belum ada feedback."}</p>
+                          <p className="text-xs font-medium text-[#777777]">
+                            Peninjauan
+                          </p>
+                          <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-[#333333]">
+                            {reviews[report.id]?.feedback ||
+                              "Belum ada peninjauan."}
+                          </p>
                         </div>
-                        {reviews[report.id]?.updated_at && <p className="mt-2 text-xs text-[#888888]">Diperbarui: {formatDate(reviews[report.id].updated_at)}</p>}
+                        {reviews[report.id]?.updated_at && (
+                          <p className="mt-2 text-xs text-[#888888]">
+                            Diperbarui:{" "}
+                            {formatDate(reviews[report.id].updated_at)}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>

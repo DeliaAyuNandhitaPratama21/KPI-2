@@ -256,14 +256,46 @@ export default function EditTaskPage() {
           return;
         }
 
+        // PM hanya boleh mengubah tugas pada proyek yang menjadi tanggung jawabnya.
+        if (profile.role === "Project Manager") {
+          const { data: ownedProject, error: ownershipError } = await supabase
+            .from("projects")
+            .select("id")
+            .eq("id", task.project_id)
+            .eq("pic_id", user.id)
+            .maybeSingle();
+
+          if (cancelled) return;
+
+          if (ownershipError) {
+            setError(
+              `Validasi akses proyek gagal: ${ownershipError.message}`,
+            );
+            return;
+          }
+
+          if (!ownedProject) {
+            setError(
+              "Kamu hanya dapat mengubah tugas pada proyek yang menjadi tanggung jawabmu.",
+            );
+            return;
+          }
+        }
+
         // Data proyek dan pengguna hanya diperlukan Admin/PM.
         if (!staffMode) {
+          let projectsQuery = supabase
+            .from("projects")
+            .select("id, project_name")
+            .eq("is_archived", false);
+
+          // Daftar proyek PM dibatasi hanya pada proyek miliknya.
+          if (profile.role === "Project Manager") {
+            projectsQuery = projectsQuery.eq("pic_id", user.id);
+          }
+
           const [projectsResult, usersResult] = await Promise.all([
-            supabase
-              .from("projects")
-              .select("id, project_name")
-              .eq("is_archived", false)
-              .order("created_at", { ascending: false }),
+            projectsQuery.order("created_at", { ascending: false }),
 
             supabase
               .from("users")

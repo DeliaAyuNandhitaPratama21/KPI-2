@@ -45,7 +45,7 @@ function getRoleStyle(role: string | null) {
 export default function EditUserPage() {
   const params = useParams();
   const router = useRouter();
-  const supabase = createClient();
+  const [supabase] = useState(() => createClient());
 
   const userId = params.id as string;
 

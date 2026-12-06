@@ -4,5 +4,10 @@ import FilesClient from "./FilesClient";
 export default async function FilesPage() {
   const profile = await requireRole(["Admin", "Project Manager", "Staff"]);
 
-  return <FilesClient initialRole={profile.role} />;
+  return (
+    <FilesClient
+      initialRole={profile.role}
+      userId={profile.id}
+    />
+  );
 }

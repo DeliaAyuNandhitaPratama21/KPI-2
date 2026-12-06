@@ -3,11 +3,11 @@
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { createClient } from "../lib/supabase/client";
 
 export default function LogoutButton() {
-  const router = useRouter();
+  const queryClient = useQueryClient();
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -26,17 +26,37 @@ export default function LogoutButton() {
 
     try {
       const supabase = createClient();
-      const { error } = await supabase.auth.signOut();
+      const { error: logoutError } = await supabase.auth.signOut();
 
-      if (error) {
+      if (logoutError) {
         setError("Logout gagal. Silakan coba lagi.");
         return;
       }
 
+      // Hapus seluruh cache TanStack Query dari memori.
+      queryClient.clear();
+
+      // Hapus seluruh cache persisten milik aplikasi Enika.
+      try {
+        const cacheKeys = Object.keys(localStorage).filter(
+          (key) =>
+            key.startsWith("ENIKA_QUERY_CACHE:") ||
+            key === "ENIKA_QUERY_CACHE",
+        );
+
+        cacheKeys.forEach((key) => {
+          localStorage.removeItem(key);
+        });
+      } catch (storageError) {
+        console.error("Gagal membersihkan cache browser:", storageError);
+      }
+
       setShowConfirm(false);
-      router.replace("/login");
-      router.refresh();
-    } catch {
+
+      // Navigasi penuh agar provider dashboard dihentikan.
+      window.location.replace("/login");
+    } catch (logoutError) {
+      console.error("Gagal logout:", logoutError);
       setError("Terjadi kesalahan saat logout.");
     } finally {
       setLoading(false);
@@ -165,7 +185,7 @@ export default function LogoutButton() {
               </div>
             </div>
           </div>,
-          document.body
+          document.body,
         )}
     </>
   );

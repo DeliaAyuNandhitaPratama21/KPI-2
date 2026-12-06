@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import type { SelectHTMLAttributes } from "react";
@@ -120,6 +121,7 @@ function CustomSelect({
 export default function EditProjectPage() {
   const params = useParams();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [supabase] = useState(() => createClient());
 
   const projectId = String(params.id);
@@ -417,6 +419,9 @@ export default function EditProjectPage() {
         );
       }
 
+      // Perbarui daftar proyek setelah data utama berhasil disimpan.
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
+
       if (userRole === "Project Manager") {
         const { error: deleteMembersError } = await supabase
           .from("project_members")
@@ -485,6 +490,9 @@ export default function EditProjectPage() {
       }
 
       setPublicToken(newToken);
+
+      // Token publik merupakan bagian dari data proyek.
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
 
       try {
         const { error: logError } = await createActivityLog({

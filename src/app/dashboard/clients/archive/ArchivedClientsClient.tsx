@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createClient } from "../../../../lib/supabase/client";
 import Link from "next/link";
 
 type Client = {
@@ -13,9 +15,8 @@ type Client = {
 };
 
 type ArchivedClientsClientProps = {
-  clients: Client[];
   isAdmin: boolean;
-  search: string;
+  initialSearch: string;
   restored: boolean;
   restoreClient: (formData: FormData) => Promise<void>;
 };
@@ -25,20 +26,92 @@ const TEXT = {
   secondary: "text-sm text-[#555563]",
 };
 
+async function fetchArchivedClients(search: string): Promise<Client[]> {
+  const supabase = createClient();
+
+  let query = supabase
+    .from("clients")
+    .select("id, company_name, contact_person, whatsapp, email")
+    .eq("status", "Archived");
+
+  const keyword = search.trim().replace(/[,%()]/g, "");
+
+  if (keyword) {
+    query = query.or(
+      [
+        `company_name.ilike.%${keyword}%`,
+        `contact_person.ilike.%${keyword}%`,
+        `whatsapp.ilike.%${keyword}%`,
+        `email.ilike.%${keyword}%`,
+      ].join(","),
+    );
+  }
+
+  const { data, error } = await query.order("created_at", {
+    ascending: false,
+  });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return data ?? [];
+}
+
 export default function ArchivedClientsClient({
-  clients,
   isAdmin,
-  search,
+  initialSearch,
   restored,
   restoreClient,
 }: ArchivedClientsClientProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const queryClient = useQueryClient();
 
-  const [searchInput, setSearchInput] = useState(search);
+  const [search, setSearch] = useState(initialSearch);
+  const [searchInput, setSearchInput] = useState(initialSearch);
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
   const [success, setSuccess] = useState("");
   const [error, setError] = useState("");
+
+  // Ambil data arsip klien menggunakan persistent cache.
+  const {
+    data: clients = [],
+    isLoading,
+    isError,
+  } = useQuery({
+    queryKey: ["clients", "archive", search],
+    queryFn: () => fetchArchivedClients(search),
+    staleTime: Infinity,
+    gcTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: 1,
+  });
+
+  // Hapus cache klien lama setelah klien dan proyek berhasil dipulihkan.
+  useEffect(() => {
+    if (!restored) return;
+
+    const refreshCache = async () => {
+      // Hentikan query klien yang mungkin masih berjalan.
+      await queryClient.cancelQueries({
+        queryKey: ["clients"],
+      });
+
+      // Hapus seluruh cache klien, termasuk daftar aktif dan arsip.
+      queryClient.removeQueries({
+        queryKey: ["clients"],
+      });
+
+      // Perbarui cache proyek karena proyek terkait juga dipulihkan.
+      await queryClient.invalidateQueries({
+        queryKey: ["projects"],
+      });
+    };
+
+    void refreshCache();
+  }, [restored, queryClient]);
 
   // Tampilkan notifikasi setelah klien berhasil diaktifkan kembali.
   useEffect(() => {
@@ -58,6 +131,7 @@ export default function ArchivedClientsClient({
       const params = new URLSearchParams(window.location.search);
       params.delete("success");
       const queryString = params.toString();
+
       router.replace(queryString ? `${pathname}?${queryString}` : pathname, {
         scroll: false,
       });
@@ -89,6 +163,7 @@ export default function ArchivedClientsClient({
     // Hapus penanda error agar notifikasi tidak muncul kembali saat halaman dimuat ulang.
     params.delete("error");
     const queryString = params.toString();
+
     router.replace(queryString ? `${pathname}?${queryString}` : pathname, {
       scroll: false,
     });
@@ -102,12 +177,13 @@ export default function ArchivedClientsClient({
     return () => clearTimeout(timeout);
   }, [success]);
 
-  // Sinkronkan input ketika parameter URL berubah.
+  // Sinkronkan input dan pencarian ketika parameter URL berubah.
   useEffect(() => {
-    setSearchInput(search);
-  }, [search]);
+    setSearchInput(initialSearch);
+    setSearch(initialSearch);
+  }, [initialSearch]);
 
-  // Server-side search otomatis dengan debounce 500 ms.
+  // Pencarian otomatis dengan debounce 500 ms.
   useEffect(() => {
     const keyword = searchInput.trim();
 
@@ -123,6 +199,7 @@ export default function ArchivedClientsClient({
       const queryString = params.toString();
       const url = queryString ? `${pathname}?${queryString}` : pathname;
 
+      setSearch(keyword);
       router.replace(url, { scroll: false });
     }, 500);
 
@@ -230,11 +307,21 @@ export default function ArchivedClientsClient({
           <h2 className="text-lg font-semibold text-[#1f1e30]">Arsip Klien</h2>
 
           <p className="mt-1 text-sm text-[#777777]">
-            {clients.length} klien diarsipkan
+            {isLoading
+              ? "Memuat data klien..."
+              : `${clients.length} klien diarsipkan`}
           </p>
         </div>
 
-        {clients.length > 0 ? (
+        {isLoading ? (
+          <div className="px-5 py-13 text-center text-sm text-[#777777]">
+            Memuat data klien...
+          </div>
+        ) : isError ? (
+          <div className="px-5 py-13 text-center text-sm text-red-600">
+            Data arsip klien gagal dimuat. Silakan muat ulang halaman.
+          </div>
+        ) : clients.length > 0 ? (
           <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#D6D3D1] scrollbar-track-transparent hover:scrollbar-thumb-[#A8A8A8]">
             <table className="w-full min-w-[800px]">
               <thead>

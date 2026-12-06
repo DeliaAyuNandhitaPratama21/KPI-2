@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { createClient } from "../../../lib/supabase/client";
 import ClientActions from "./ClientActions";
 
 type Client = {
@@ -14,9 +15,10 @@ type Client = {
 };
 
 type ClientsClientProps = {
-  clients: Client[];
   canDelete: boolean;
-  search: string;
+  initialSearch: string;
+  created: boolean;
+  updated: boolean;
 };
 
 const TEXT = {
@@ -30,29 +32,81 @@ const TEXT = {
     "inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#1f1e30] px-4 text-sm font-[500] text-white transition-colors hover:bg-[#333247] sm:w-[130px]",
 };
 
-export default function ClientsClient({
-  clients,
-  canDelete,
-  search,
-}: ClientsClientProps) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
+async function fetchClients(search: string): Promise<Client[]> {
+  const supabase = createClient();
 
-  const [searchInput, setSearchInput] = useState(search);
+  let query = supabase
+    .from("clients")
+    .select("id, company_name, contact_person, whatsapp, email")
+    .eq("status", "Active");
+
+  if (search) {
+    const keyword = search.replace(/[,%()]/g, "").trim();
+
+    if (keyword) {
+      query = query.or(
+        [
+          `company_name.ilike.%${keyword}%`,
+          `contact_person.ilike.%${keyword}%`,
+          `whatsapp.ilike.%${keyword}%`,
+          `email.ilike.%${keyword}%`,
+        ].join(","),
+      );
+    }
+  }
+
+  const { data, error } = await query.order("created_at", {
+    ascending: false,
+  });
+
+  if (error) {
+    console.error("Gagal mengambil data klien:", error);
+    throw new Error("Data klien gagal dimuat. Silakan coba lagi.");
+  }
+
+  return data ?? [];
+}
+
+export default function ClientsClient({
+  canDelete,
+  initialSearch,
+  created,
+  updated,
+}: ClientsClientProps) {
+  const queryClient = useQueryClient();
+
+  const [searchInput, setSearchInput] = useState(initialSearch);
+  const [search, setSearch] = useState(initialSearch);
+
   const [success, setSuccess] = useState("");
   const [awaitingRemovedClientId, setAwaitingRemovedClientId] = useState<
     string | null
   >(null);
   const [pendingSuccessMessage, setPendingSuccessMessage] = useState("");
   const [hiddenClientIds, setHiddenClientIds] = useState<string[]>([]);
-  const [, startTransition] = useTransition();
+
+  // Mengambil data klien sekaligus menyimpannya di cache browser.
+  const {
+    data: clients = [],
+    isLoading,
+    isError,
+    error,
+  } = useQuery({
+    queryKey: ["clients", search],
+    queryFn: () => fetchClients(search),
+    staleTime: Infinity,
+    gcTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: 1,
+  });
 
   // Memoize daftar klien dan gunakan Set agar pengecekan ID lebih efisien.
   const visibleClients = useMemo(() => {
     if (hiddenClientIds.length === 0) return clients;
 
     const hiddenIds = new Set(hiddenClientIds);
+
     return clients.filter((client) => !hiddenIds.has(String(client.id)));
   }, [clients, hiddenClientIds]);
 
@@ -67,12 +121,8 @@ export default function ClientsClient({
     return () => clearTimeout(timeout);
   }, [success]);
 
-  // Scroll ke atas terlebih dahulu agar notifikasi tambah/edit terlihat.
-  // Parameter URL dihapus setelah notifikasi ditampilkan agar tidak muncul lagi saat refresh.
+  // Notifikasi tambah/edit dan perbarui cache setelah perubahan data.
   useEffect(() => {
-    const created = searchParams.get("created") === "1";
-    const updated = searchParams.get("updated") === "1";
-
     if (!created && !updated) return;
 
     let completed = false;
@@ -89,20 +139,31 @@ export default function ClientsClient({
         created ? "Klien berhasil ditambahkan." : "Klien berhasil diperbarui.",
       );
 
-      const params = new URLSearchParams(searchParams.toString());
+      // Data hasil tambah/edit harus diambil kembali dari Supabase.
+      queryClient.invalidateQueries({
+        queryKey: ["clients"],
+      });
+
+      // Hapus parameter notifikasi dari URL.
+      const params = new URLSearchParams(window.location.search);
       params.delete("created");
       params.delete("updated");
 
       const queryString = params.toString();
-      router.replace(queryString ? `${pathname}?${queryString}` : pathname, {
-        scroll: false,
-      });
+      const url = queryString
+        ? `${window.location.pathname}?${queryString}`
+        : window.location.pathname;
+
+      window.history.replaceState(window.history.state, "", url);
     };
 
     if (window.scrollY <= 0) {
       showNotification();
     } else {
-      window.addEventListener("scrollend", showNotification, { once: true });
+      window.addEventListener("scrollend", showNotification, {
+        once: true,
+      });
+
       window.scrollTo({ top: 0, behavior: "smooth" });
 
       // Fallback untuk browser yang belum mendukung event scrollend.
@@ -113,9 +174,9 @@ export default function ClientsClient({
       if (fallbackTimeout) clearTimeout(fallbackTimeout);
       window.removeEventListener("scrollend", showNotification);
     };
-  }, [searchParams, pathname, router]);
+  }, [created, updated, queryClient]);
 
-  // Tunggu sampai data terbaru dari server tidak lagi memuat klien yang dihapus.
+  // Tunggu sampai data terbaru tidak lagi memuat klien yang dihapus/diarsipkan.
   useEffect(() => {
     if (!awaitingRemovedClientId) return;
 
@@ -130,22 +191,28 @@ export default function ClientsClient({
     const showNotification = () => {
       if (fallbackTimeout) clearTimeout(fallbackTimeout);
       window.removeEventListener("scrollend", showNotification);
+
       setSuccess(pendingSuccessMessage || "Klien berhasil dihapus.");
+
       setAwaitingRemovedClientId(null);
       setPendingSuccessMessage("");
+
+      setHiddenClientIds((current) =>
+        current.filter((id) => id !== awaitingRemovedClientId),
+      );
     };
 
-    // Jika sudah di posisi paling atas, tampilkan notifikasi langsung.
     if (window.scrollY <= 0) {
       showNotification();
       return;
     }
 
-    // Tunggu sampai animasi scroll benar-benar selesai sebelum menampilkan notifikasi.
-    window.addEventListener("scrollend", showNotification, { once: true });
+    window.addEventListener("scrollend", showNotification, {
+      once: true,
+    });
+
     window.scrollTo({ top: 0, behavior: "smooth" });
 
-    // Fallback untuk browser yang belum mendukung event scrollend.
     fallbackTimeout = setTimeout(showNotification, 3000);
 
     return () => {
@@ -154,32 +221,70 @@ export default function ClientsClient({
     };
   }, [clients, awaitingRemovedClientId, pendingSuccessMessage]);
 
-  // Sinkronkan input ketika parameter URL berubah.
+  // Sinkronkan input pencarian ketika nilai pencarian berubah.
   useEffect(() => {
-    setSearchInput(search);
-  }, [search]);
+    setSearchInput(initialSearch);
+    setSearch(initialSearch);
+  }, [initialSearch]);
 
-  // Server-side search otomatis dengan debounce 500 ms.
+  // Sinkronkan pencarian dengan URL ketika pengguna menekan tombol Back/Forward.
+  useEffect(() => {
+    const handlePopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const keyword = params.get("search")?.trim() || "";
+
+      setSearchInput(keyword);
+      setSearch(keyword);
+    };
+
+    window.addEventListener("popstate", handlePopState);
+
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, []);
+
+  // Pencarian otomatis dengan debounce 500 ms.
   useEffect(() => {
     const keyword = searchInput.trim();
 
     if (keyword === search) return;
 
     const timeout = setTimeout(() => {
-      const params = new URLSearchParams();
+      setSearch(keyword);
+
+      const params = new URLSearchParams(window.location.search);
 
       if (keyword) {
         params.set("search", keyword);
+      } else {
+        params.delete("search");
       }
 
       const queryString = params.toString();
-      const url = queryString ? `${pathname}?${queryString}` : pathname;
+      const url = queryString
+        ? `${window.location.pathname}?${queryString}`
+        : window.location.pathname;
 
-      router.replace(url, { scroll: false });
+      window.history.replaceState(window.history.state, "", url);
     }, 500);
 
     return () => clearTimeout(timeout);
-  }, [searchInput, search, pathname, router]);
+  }, [searchInput, search]);
+
+  // Sembunyikan klien dari tampilan dan perbarui cache setelah dihapus/diarsipkan.
+  const handleClientRemoved = (clientId: string, message: string) => {
+    setHiddenClientIds((current) =>
+      current.includes(clientId) ? current : [...current, clientId],
+    );
+
+    setPendingSuccessMessage(message);
+    setAwaitingRemovedClientId(clientId);
+
+    queryClient.invalidateQueries({
+      queryKey: ["clients"],
+    });
+  };
 
   return (
     <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
@@ -309,11 +414,37 @@ export default function ClientsClient({
           <h2 className="text-lg font-semibold text-[#1f1e30]">Daftar Klien</h2>
 
           <p className="mt-1 text-sm text-[#777777]">
-            {visibleClients.length} klien terdaftar
+            {isLoading
+              ? "Memuat data klien..."
+              : `${visibleClients.length} klien terdaftar`}
           </p>
         </div>
 
-        {visibleClients.length > 0 ? (
+        {isLoading ? (
+          <div className="flex min-h-[254px] items-center justify-center px-5 py-13 text-sm text-[#777777]">
+            Memuat data klien...
+          </div>
+        ) : isError ? (
+          <div className="flex min-h-[254px] flex-col items-center justify-center px-5 py-13 text-center">
+            <p className="text-sm font-medium text-red-600">
+              {error instanceof Error
+                ? error.message
+                : "Data klien gagal dimuat. Silakan muat ulang halaman."}
+            </p>
+
+            <button
+              type="button"
+              onClick={() =>
+                queryClient.invalidateQueries({
+                  queryKey: ["clients", search],
+                })
+              }
+              className="mt-4 text-sm font-medium text-[#65A30D] hover:text-[#4D7C0F]"
+            >
+              Coba lagi
+            </button>
+          </div>
+        ) : visibleClients.length > 0 ? (
           <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#D6D3D1] scrollbar-track-transparent hover:scrollbar-thumb-[#A8A8A8]">
             <table className="w-full min-w-[800px]">
               <thead>
@@ -358,29 +489,21 @@ export default function ClientsClient({
                         companyName={client.company_name || "Klien"}
                         canDelete={canDelete}
                         onDeleted={() => {
-                          // Hilangkan baris klien terlebih dahulu.
-                          setHiddenClientIds((current) => [
-                            ...current,
+                          handleClientRemoved(
                             String(client.id),
-                          ]);
-                          setPendingSuccessMessage("Klien berhasil dihapus.");
-                          setAwaitingRemovedClientId(String(client.id));
-                          startTransition(() => {
-                            router.refresh();
-                          });
+                            "Klien berhasil dihapus.",
+                          );
                         }}
                         onArchived={() => {
-                          // Hilangkan baris klien terlebih dahulu setelah arsip berhasil.
-                          setHiddenClientIds((current) => [
-                            ...current,
+                          handleClientRemoved(
                             String(client.id),
-                          ]);
-                          setPendingSuccessMessage(
                             "Klien berhasil diarsipkan.",
                           );
-                          setAwaitingRemovedClientId(String(client.id));
-                          startTransition(() => {
-                            router.refresh();
+
+                          // Perbarui cache proyek karena proyek milik klien
+                          // juga ikut diarsipkan.
+                          queryClient.invalidateQueries({
+                            queryKey: ["projects"],
                           });
                         }}
                       />
