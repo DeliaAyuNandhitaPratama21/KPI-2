@@ -17,12 +17,6 @@ type User = {
   role: string;
 };
 
-type ProjectStatus = {
-  id: number;
-  name: string;
-  sort_order: number;
-};
-
 const TEXT = {
   label: "block text-sm font-medium text-[#1f1e30]",
   input:
@@ -38,8 +32,6 @@ const TEXT = {
 const fieldClass = "flex flex-col gap-2";
 const formClass =
   "flex max-w-5xl flex-col gap-6 rounded-2xl border border-[#EEEEEE] bg-white p-5 shadow-[0_2px_10px_rgba(31,30,48,0.04)] sm:p-8";
-
-const dateInputClass = `${TEXT.input} !pr-4 cursor-pointer [color-scheme:light] [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-100 [&::-webkit-calendar-picker-indicator]:brightness-0`;
 
 function BackLink() {
   return (
@@ -110,10 +102,6 @@ export default function NewProjectPage() {
   const [clients, setClients] = useState<Client[]>([]);
   const [projectManagers, setProjectManagers] = useState<User[]>([]);
   const [staffUsers, setStaffUsers] = useState<User[]>([]);
-  const [statuses, setStatuses] = useState<ProjectStatus[]>([]);
-
-  const [currentUserId, setCurrentUserId] = useState("");
-  const [currentUserName, setCurrentUserName] = useState("");
   const [userRole, setUserRole] = useState("");
 
   const [clientId, setClientId] = useState("");
@@ -122,10 +110,6 @@ export default function NewProjectPage() {
   const [description, setDescription] = useState("");
   const [picId, setPicId] = useState("");
   const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>([]);
-  const [startDate, setStartDate] = useState("");
-  const [deadline, setDeadline] = useState("");
-  const [statusId, setStatusId] = useState("");
-  const [publicVisibility, setPublicVisibility] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -166,7 +150,7 @@ export default function NewProjectPage() {
           return;
         }
 
-        const [clientsResult, managersResult, staffResult, statusesResult] =
+        const [clientsResult, managersResult, staffResult] =
           await Promise.all([
             supabase
               .from("clients")
@@ -178,43 +162,27 @@ export default function NewProjectPage() {
               .from("users")
               .select("id, name, role")
               .eq("role", "Project Manager")
-              .order("name"),
+              .order("created_at", { ascending: true }),
 
             supabase
               .from("users")
               .select("id, name, role")
               .eq("role", "Staff")
-              .order("name"),
+              .order("created_at", { ascending: true }),
 
-            supabase
-              .from("project_statuses")
-              .select("id, name, sort_order")
-              .order("sort_order"),
           ]);
 
         if (cancelled) return;
 
-        console.log("DEBUG KLIEN TAMBAH PROYEK:", {
-          data: clientsResult.data,
-          error: clientsResult.error,
-          jumlah: clientsResult.data?.length,
-        });
-
         if (clientsResult.error) throw new Error(clientsResult.error.message);
         if (managersResult.error) throw new Error(managersResult.error.message);
         if (staffResult.error) throw new Error(staffResult.error.message);
-        if (statusesResult.error) throw new Error(statusesResult.error.message);
 
-        const loadedStatuses = (statusesResult.data || []) as ProjectStatus[];
-
-        setCurrentUserId(user.id);
-        setCurrentUserName(profile?.name || "");
         setUserRole(role);
 
         setClients(clientsResult.data || []);
         setProjectManagers(managersResult.data || []);
         setStaffUsers(staffResult.data || []);
-        setStatuses(loadedStatuses);
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -244,16 +212,6 @@ export default function NewProjectPage() {
     try {
       if (!clientId) throw new Error("Silakan pilih klien.");
       if (!projectName.trim()) throw new Error("Nama proyek wajib diisi.");
-      if (!statusId) throw new Error("Silakan pilih status proyek.");
-
-      if (!statuses.some((status) => String(status.id) === statusId)) {
-        throw new Error("Status proyek tidak valid.");
-      }
-
-      if (startDate && deadline && deadline < startDate) {
-        throw new Error("Tenggat waktu tidak boleh sebelum tanggal mulai.");
-      }
-
       const {
         data: { user },
         error: authError,
@@ -263,26 +221,20 @@ export default function NewProjectPage() {
         throw new Error("Sesi login tidak ditemukan. Silakan login kembali.");
       }
 
-      // PM otomatis menjadi penanggung jawab proyeknya sendiri.
-      const finalPicId = userRole === "Project Manager" ? user.id : picId;
+      // Admin menentukan satu Project Manager sebagai PIC proyek.
+      const finalPicId = picId;
 
       if (!finalPicId) {
         throw new Error("Silakan pilih Project Manager.");
       }
 
-      if (
-        userRole === "Admin" &&
-        !projectManagers.some((manager) => manager.id === finalPicId)
-      ) {
+      if (!projectManagers.some((manager) => manager.id === finalPicId)) {
         throw new Error("Project Manager yang dipilih tidak valid.");
       }
 
-      if (
-        userRole === "Project Manager" &&
-        selectedStaffIds.some(
-          (id) => !staffUsers.some((staff) => staff.id === id),
-        )
-      ) {
+      // Staff yang dipilih akan disimpan sebagai anggota proyek.
+      const validStaffIds = new Set(staffUsers.map((staff) => staff.id));
+      if (selectedStaffIds.some((id) => !validStaffIds.has(id))) {
         throw new Error("Staff yang dipilih tidak valid.");
       }
 
@@ -296,31 +248,37 @@ export default function NewProjectPage() {
           project_type: projectType || null,
           description: description.trim() || null,
 
-          // PM penanggung jawab proyek
+          // Satu Project Manager sebagai PIC proyek.
           pic_id: finalPicId,
 
-          // Staff pertama yang dipilih menjadi PIC Staff utama.
-          pic:
-            userRole === "Project Manager" ? selectedStaffIds[0] || null : null,
+          // Penugasan Staff proyek disimpan di project_members.
+          // Kolom pic lama tidak digunakan untuk multi-Staff.
+          pic: null,
 
           created_by: user.id,
-          start_date: startDate || null,
-          deadline: deadline || null,
-          status_id: Number(statusId),
+
+          // Tanggal proyek akan disinkronkan berdasarkan task.
+          start_date: null,
+          deadline: null,
+          completed_at: null,
+
+          // Status awal ditentukan oleh trigger default proyek (Menunggu Antrian).
+          status_manual: false,
           progress: 0,
           public_token: publicToken,
-          public_visibility: publicVisibility,
+          // Proyek baru otomatis dapat diakses melalui halaman publik.
+          // Pengaturan visibilitas proyek dilakukan dari halaman Daftar Proyek.
+          public_visibility: true,
         })
         .select("id")
         .single();
 
       if (insertError) throw new Error(insertError.message);
 
-      // Tandai cache daftar proyek sebagai perlu diperbarui setelah proyek berhasil dibuat.
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
-
       // Simpan seluruh Staff terpilih sebagai anggota proyek.
-      if (userRole === "Project Manager" && selectedStaffIds.length > 0) {
+      // Jika penyimpanan anggota gagal, coba batalkan pembuatan proyek agar
+      // tidak meninggalkan proyek tanpa anggota yang dipilih.
+      if (selectedStaffIds.length > 0) {
         const members = selectedStaffIds.map((staffId) => ({
           project_id: newProject.id,
           user_id: staffId,
@@ -331,12 +289,110 @@ export default function NewProjectPage() {
           .insert(members);
 
         if (membersError) {
+          const { error: rollbackError } = await supabase
+            .from("projects")
+            .delete()
+            .eq("id", newProject.id);
+
+          if (rollbackError) {
+            throw new Error(
+              "Anggota Staff gagal disimpan: " +
+                membersError.message +
+                ". Penghapusan proyek sementara juga gagal: " +
+                rollbackError.message,
+            );
+          }
+
           throw new Error(
-            "Proyek berhasil dibuat, tetapi anggota Staff gagal disimpan: " +
+            "Anggota Staff gagal disimpan. Pembuatan proyek dibatalkan: " +
               membersError.message,
           );
         }
       }
+
+      // Buat 7 milestone standar secara otomatis untuk proyek baru.
+      const defaultMilestones = [
+        {
+          name: "Brief",
+          description:
+            "Mengumpulkan dan memahami kebutuhan, tujuan, ruang lingkup, serta referensi awal proyek dari klien.",
+          sort_order: 1,
+        },
+        {
+          name: "Pengumpulan Materi",
+          description:
+            "Mengumpulkan materi website seperti teks, gambar, logo, informasi layanan, dan data pendukung.",
+          sort_order: 2,
+        },
+        {
+          name: "Development",
+          description:
+            "Membangun website berdasarkan brief dan materi yang telah disiapkan sesuai kebutuhan proyek.",
+          sort_order: 3,
+        },
+        {
+          name: "Approval",
+          description:
+            "Meminta persetujuan klien terhadap hasil website sebelum melanjutkan ke tahap berikutnya.",
+          sort_order: 4,
+        },
+        {
+          name: "Revisi",
+          description:
+            "Melakukan penyesuaian website berdasarkan masukan dan permintaan perubahan dari klien.",
+          sort_order: 5,
+        },
+        {
+          name: "Testing",
+          description:
+            "Memeriksa fungsi, tampilan, responsivitas, dan memastikan website berjalan sesuai kebutuhan.",
+          sort_order: 6,
+        },
+        {
+          name: "Launch",
+          description:
+            "Mempublikasikan website ke server atau domain tujuan dan memastikan website dapat diakses dengan baik.",
+          sort_order: 7,
+        },
+      ];
+
+      const milestones = defaultMilestones.map((milestone) => ({
+        project_id: newProject.id,
+        name: milestone.name,
+        description: milestone.description,
+        status: "Pending",
+        sort_order: milestone.sort_order,
+        // Seluruh milestone standar otomatis ditampilkan kepada klien.
+        client_visible: true,
+      }));
+
+      const { error: milestoneError } = await supabase
+        .from("milestones")
+        .insert(milestones);
+
+      if (milestoneError) {
+        const { error: rollbackError } = await supabase
+          .from("projects")
+          .delete()
+          .eq("id", newProject.id);
+
+        if (rollbackError) {
+          throw new Error(
+            "Gagal membuat milestone: " +
+              milestoneError.message +
+              ". Penghapusan proyek sementara juga gagal: " +
+              rollbackError.message,
+          );
+        }
+
+        throw new Error(
+          "Pembuatan proyek dibatalkan karena milestone gagal dibuat: " +
+            milestoneError.message,
+        );
+      }
+
+      // Perbarui cache hanya setelah proyek, anggota, dan milestone berhasil disimpan.
+      await queryClient.invalidateQueries({ queryKey: ["projects"] });
 
       router.push("/dashboard/projects?created=1");
     } catch (err) {
@@ -489,8 +545,8 @@ export default function NewProjectPage() {
           </div>
         )}
 
-        {/* ANGGOTA STAFF - hanya untuk PM */}
-        {userRole === "Project Manager" && (
+        {/* ANGGOTA STAFF - dipilih Admin untuk menjadi anggota proyek */}
+        {userRole === "Admin" && (
           <div className={fieldClass}>
             <label className={TEXT.label}>Anggota Staff</label>
 
@@ -532,113 +588,11 @@ export default function NewProjectPage() {
             </div>
 
             <p className="text-xs leading-5 text-[#999999]">
-              Pilih Staff yang akan terlibat dalam proyek dan menerima tugas
-              dari PM.
+              Pilih Staff yang menjadi anggota proyek. Saat membuat tugas,
+              Project Manager dapat memilih satu Staff dari daftar anggota ini.
             </p>
           </div>
         )}
-
-        {/* TANGGAL */}
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          <div className={fieldClass}>
-            <label htmlFor="startDate" className={TEXT.label}>
-              Tanggal Mulai
-            </label>
-            <input
-              id="startDate"
-              type="date"
-              value={startDate}
-              onClick={(e) => {
-                if (!saving && "showPicker" in e.currentTarget) {
-                  try {
-                    e.currentTarget.showPicker();
-                  } catch {
-                    // Browser akan menggunakan date picker bawaannya.
-                  }
-                }
-              }}
-              onChange={(e) => {
-                setStartDate(e.target.value);
-                if (deadline && e.target.value && deadline < e.target.value) {
-                  setDeadline("");
-                }
-              }}
-              disabled={saving}
-              className={dateInputClass}
-            />
-          </div>
-
-          <div className={fieldClass}>
-            <label htmlFor="deadline" className={TEXT.label}>
-              Tenggat Waktu
-            </label>
-            <input
-              id="deadline"
-              type="date"
-              value={deadline}
-              min={startDate || undefined}
-              onClick={(e) => {
-                if (!saving && "showPicker" in e.currentTarget) {
-                  try {
-                    e.currentTarget.showPicker();
-                  } catch {
-                    // Browser akan menggunakan date picker bawaannya.
-                  }
-                }
-              }}
-              onChange={(e) => setDeadline(e.target.value)}
-              disabled={saving}
-              className={dateInputClass}
-            />
-          </div>
-        </div>
-
-        {/* STATUS PROYEK */}
-        <div className={fieldClass}>
-          <label htmlFor="status" className={TEXT.label}>
-            Status Proyek <span className="text-red-500">*</span>
-          </label>
-          <CustomSelect
-            id="status"
-            value={statusId}
-            onChange={(e) => setStatusId(e.target.value)}
-            required
-            disabled={loading || saving || statuses.length === 0}
-          >
-            <option value="" disabled hidden>
-              Pilih status proyek
-            </option>
-            {statuses.map((status) => (
-              <option key={status.id} value={status.id}>
-                {status.name}
-              </option>
-            ))}
-          </CustomSelect>
-        </div>
-
-        {/* VISIBILITAS PROYEK */}
-        <div className="flex items-start gap-3 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] p-4">
-          <input
-            id="publicVisibility"
-            type="checkbox"
-            checked={publicVisibility}
-            onChange={(e) => setPublicVisibility(e.target.checked)}
-            disabled={saving}
-            className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#B7FE1A] disabled:cursor-not-allowed"
-          />
-          <div>
-            <label
-              htmlFor="publicVisibility"
-              className="cursor-pointer text-sm font-medium text-[#1f1e30]"
-            >
-              Tampilkan kepada Klien
-            </label>
-            <p className="mt-1 text-sm leading-6 text-[#777777]">
-              Aktifkan agar halaman publik proyek dapat diakses oleh klien untuk
-              memantau perkembangan proyek.
-            </p>
-          </div>
-        </div>
 
         {/* TAUTAN PEMANTAUAN KLIEN */}
         <div className="flex items-start gap-3 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] p-4">

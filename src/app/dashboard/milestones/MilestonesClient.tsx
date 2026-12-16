@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,7 +10,6 @@ export type MilestoneRow = {
   name: string;
   description: string | null;
   status: string | null;
-  due_date: string | null;
   created_at: string;
   client_visible: boolean;
   projects: {
@@ -30,7 +28,7 @@ const milestoneSelect = `
   name,
   description,
   status,
-  due_date,
+  sort_order,
   created_at,
   client_visible,
   projects!inner (
@@ -90,7 +88,7 @@ async function fetchMilestones(
     milestoneQuery = milestoneQuery.in("project_id", assignedProjectIds);
   }
 
-  const { data, error } = await milestoneQuery.order("due_date", {
+  const { data, error } = await milestoneQuery.order("sort_order", {
     ascending: true,
   });
 
@@ -186,147 +184,18 @@ function getStatusStyle(status: string | null) {
 }
 
 function getProjectStats(items: MilestoneRow[]) {
-  let completedCount = 0;
-  let latestDeadline: string | null = null;
-
-  for (const item of items) {
-    if (
-      ["completed", "complete", "done", "selesai"].includes(
-        normalizeMilestoneStatus(item.status),
-      )
-    ) {
-      completedCount += 1;
-    }
-
-    // Format tanggal YYYY-MM-DD dapat dibandingkan langsung.
-    if (item.due_date && (!latestDeadline || item.due_date > latestDeadline)) {
-      latestDeadline = item.due_date;
-    }
-  }
+  const completedCount = items.filter((item) =>
+    ["completed", "complete", "done", "selesai"].includes(
+      normalizeMilestoneStatus(item.status),
+    ),
+  ).length;
 
   return {
     completedCount,
     progress: items.length
       ? Math.round((completedCount / items.length) * 100)
       : 0,
-    deadline: latestDeadline,
   };
-}
-
-const dateFormatter = new Intl.DateTimeFormat("id-ID", {
-  day: "2-digit",
-  month: "short",
-  year: "numeric",
-});
-
-function formatDate(date: string | null) {
-  if (!date) return "-";
-
-  const parsedDate = new Date(`${date}T00:00:00`);
-
-  if (Number.isNaN(parsedDate.getTime())) return date;
-
-  return dateFormatter.format(parsedDate);
-}
-
-type DeadlineInfo = {
-  date: string;
-  label: string;
-  type: "upcoming" | "today" | "overdue";
-};
-
-function getDeadlineInfo(deadline: string | null): DeadlineInfo | null {
-  if (!deadline) return null;
-
-  const parts = deadline.slice(0, 10).split("-").map(Number);
-
-  if (
-    parts.length !== 3 ||
-    parts.some((part) => !Number.isFinite(part)) ||
-    parts[0] < 1 ||
-    parts[1] < 1 ||
-    parts[1] > 12 ||
-    parts[2] < 1 ||
-    parts[2] > 31
-  ) {
-    return null;
-  }
-
-  const [year, month, day] = parts;
-  const deadlineDate = new Date(year, month - 1, day);
-  const today = new Date();
-
-  deadlineDate.setHours(0, 0, 0, 0);
-  today.setHours(0, 0, 0, 0);
-
-  const difference = Math.round(
-    (deadlineDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24),
-  );
-
-  const date = dateFormatter.format(deadlineDate);
-
-  if (difference > 0) {
-    return {
-      date,
-      label: `${difference} hari lagi`,
-      type: "upcoming",
-    };
-  }
-
-  if (difference === 0) {
-    return {
-      date,
-      label: "Hari ini",
-      type: "today",
-    };
-  }
-
-  return {
-    date,
-    label: `Terlambat ${Math.abs(difference)} hari`,
-    type: "overdue",
-  };
-}
-
-function DeadlineDisplay({
-  deadline,
-  status,
-}: {
-  deadline: string | null;
-  status: string | null;
-}) {
-  const info = getDeadlineInfo(deadline);
-
-  if (!info) {
-    return <span className="text-xs text-[#555563]">-</span>;
-  }
-
-  const isCompleted = ["completed", "complete", "done", "selesai"].includes(
-    normalizeMilestoneStatus(status),
-  );
-
-  const badgeStyle =
-    info.type === "upcoming"
-      ? "bg-[#E8F5C8] text-[#1f1e30]"
-      : info.type === "today"
-        ? "bg-[#feefd2] text-[#1f1e30]"
-        : "bg-[#fce2d3] text-[#1f1e30]";
-
-  return (
-    <div className="flex flex-col items-start gap-2">
-      <span className="whitespace-nowrap text-xs text-[#555563]">
-        {info.date}
-      </span>
-
-      {!isCompleted && (
-        <span
-          className={`inline-flex h-6 w-fit shrink-0 items-center justify-center whitespace-nowrap rounded-full px-4 text-[10px] font-semibold ${badgeStyle}`}
-        >
-          {info.label}
-        </span>
-      )}
-    </div>
-  );
 }
 
 function getProjectIcon() {
@@ -350,11 +219,7 @@ export default function MilestonesClient({
   const [visibilityTarget, setVisibilityTarget] = useState<MilestoneRow | null>(
     null,
   );
-  const [deleteTarget, setDeleteTarget] = useState<MilestoneRow | null>(null);
-  const [deleteError, setDeleteError] = useState("");
   const [success, setSuccess] = useState("");
-  const [pendingDeleteNotification, setPendingDeleteNotification] =
-    useState(false);
   const [pendingSuccessMessage, setPendingSuccessMessage] = useState("");
 
   const normalizedSearch = search.replace(/[,%()\\]/g, "").trim();
@@ -366,10 +231,11 @@ export default function MilestonesClient({
   } = useQuery({
     queryKey: ["milestones", currentUserId, isStaff, isAdmin],
     queryFn: () => fetchMilestones(supabase, isStaff, currentUserId),
-    staleTime: Infinity,
+    staleTime: 0,
     gcTime: Infinity,
+    refetchOnMount: "always",
     refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
+    refetchOnReconnect: true,
     retry: 1,
   });
 
@@ -468,40 +334,6 @@ export default function MilestonesClient({
     const timeout = setTimeout(() => setSuccess(""), 3000);
     return () => clearTimeout(timeout);
   }, [success]);
-
-  // Tampilkan notifikasi setelah milestone hilang dan scroll ke atas selesai.
-  useEffect(() => {
-    if (!pendingDeleteNotification) return;
-
-    let fallbackTimeout: ReturnType<typeof setTimeout> | undefined;
-
-    const showNotification = () => {
-      if (fallbackTimeout) clearTimeout(fallbackTimeout);
-      window.removeEventListener("scrollend", showNotification);
-      setPendingDeleteNotification(false);
-      setSuccess("Milestone berhasil dihapus.");
-    };
-
-    if (window.scrollY <= 0) {
-      showNotification();
-      return;
-    }
-
-    window.addEventListener("scrollend", showNotification, { once: true });
-    window.scrollTo({ top: 0, behavior: "smooth" });
-
-    // Fallback jika browser tidak mengirimkan event scrollend.
-    fallbackTimeout = setTimeout(showNotification, 3000);
-
-    return () => {
-      if (fallbackTimeout) clearTimeout(fallbackTimeout);
-      window.removeEventListener("scrollend", showNotification);
-    };
-  }, [pendingDeleteNotification]);
-
-  // Admin dapat menghapus semua milestone, sedangkan PM hanya milik proyeknya.
-  const canDeleteMilestone = (milestone: MilestoneRow) =>
-    isAdmin || (!isStaff && milestone.projects?.pic_id === currentUserId);
 
   // Sinkronkan input ketika parameter URL berubah.
   useEffect(() => {
@@ -678,79 +510,6 @@ export default function MilestonesClient({
     }
   };
 
-  // BUKA POPUP KONFIRMASI HAPUS MILESTONE.
-  const openDeleteDialog = (milestone: MilestoneRow) => {
-    if (!canDeleteMilestone(milestone) || loadingId) return;
-    setDeleteError("");
-    setDeleteTarget(milestone);
-  };
-
-  // HAPUS MILESTONE.
-  const deleteMilestone = async () => {
-    if (!deleteTarget || !canDeleteMilestone(deleteTarget) || loadingId) return;
-
-    const milestoneId = deleteTarget.id;
-    setLoadingId(milestoneId);
-    setDeleteError("");
-
-    try {
-      const { data, error } = await supabase
-        .from("milestones")
-        .delete()
-        .eq("id", milestoneId)
-        .select("id")
-        .maybeSingle();
-
-      if (error) {
-        throw error;
-      }
-
-      if (!data) {
-        throw new Error(
-          "Milestone tidak ditemukan atau tidak memiliki izin untuk dihapus.",
-        );
-      }
-
-      queryClient.setQueriesData<
-        { milestones: MilestoneRow[]; allMilestones: MilestoneRow[] }
-      >(
-        { queryKey: ["milestones", currentUserId] },
-        (current) => {
-          if (!current) return current;
-
-          return {
-            milestones: current.milestones.filter(
-              (item) => item.id !== milestoneId,
-            ),
-            allMilestones: current.allMilestones.filter(
-              (item) => item.id !== milestoneId,
-            ),
-          };
-        },
-      );
-
-      const projectId = deleteTarget.projects?.id;
-
-      setDeleteTarget(null);
-      if (projectId) {
-        setExpandedProjects((current) =>
-          current.filter((id) => id !== projectId),
-        );
-      }
-      // Milestone sudah dihapus dari daftar lokal sebelum proses scroll dimulai.
-      setPendingDeleteNotification(true);
-    } catch (error) {
-      console.error("Gagal menghapus milestone:", error);
-      setDeleteError(
-        error instanceof Error
-          ? error.message
-          : "Gagal menghapus milestone. Silakan coba lagi.",
-      );
-    } finally {
-      setLoadingId(null);
-    }
-  };
-
   return (
     <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
       {success && (
@@ -814,25 +573,6 @@ export default function MilestonesClient({
           )}
         </div>
 
-        {!isStaff && (
-          <Link href="/dashboard/milestones/new" className={TEXT.button}>
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M12 5v14" />
-              <path d="M5 12h14" />
-            </svg>
-            Tambah
-          </Link>
-        )}
       </div>
 
       {/* DAFTAR MILESTONE */}
@@ -876,7 +616,7 @@ export default function MilestonesClient({
 
                 // Statistik dihitung dari seluruh milestone proyek.
                 const totalMilestones = project.allMilestones.length;
-                const { completedCount, progress, deadline } = getProjectStats(
+                const { completedCount, progress } = getProjectStats(
                   project.allMilestones,
                 );
 
@@ -933,19 +673,6 @@ export default function MilestonesClient({
                           </div>
                         </div>
 
-                        {/* DEADLINE */}
-                        <div className="ml-3 flex min-w-[145px] flex-1 items-center gap-3 sm:flex-none">
-                          <CalendarIcon />
-
-                          <div>
-                            <p className="text-xs text-[#777777]">Deadline</p>
-
-                            <p className="mt-0.5 whitespace-nowrap text-sm font-medium text-[#1f1e30]">
-                              {formatDate(deadline)}
-                            </p>
-                          </div>
-                        </div>
-
                         {/* PANAH DROPDOWN */}
                         <span
                           className={`ml-auto shrink-0 text-[#777777] transition-transform ${
@@ -960,28 +687,22 @@ export default function MilestonesClient({
                     {/* ISI DROPDOWN */}
                     {isExpanded && (
                       <div className="border-t border-[#EEEEEE]">
-                        <div className="w-full overflow-x-auto scrollbar-thin scrollbar-thumb-[#D6D3D1] scrollbar-track-transparent hover:scrollbar-thumb-[#A8A8A8]">
-                          <table
-                            className={`w-full ${
-                              isStaff ? "min-w-[1050px]" : "min-w-[1050px]"
-                            } table-auto border-collapse text-left`}
-                          >
+                        <div className="w-full">
+                          <table className="w-full table-fixed border-collapse text-left">
+                            <colgroup>
+                              <col className="w-[5%]" />
+                              <col className="w-[57%]" />
+                              <col className="w-[18%]" />
+                              <col className="w-[20%]" />
+                            </colgroup>
                             <thead>
                               <tr className="border-b border-[#EEEEEE] bg-[#fafaf9] text-xs font-medium uppercase tracking-wide text-[#777777]">
-                                <th className="px-7 py-4">No</th>
-                                <th className="px-7 py-4">Milestone</th>
-                                <th className="px-7 py-4">Status</th>
-                                <th className="whitespace-nowrap px-7 py-4">
-                                  Tenggat Waktu
-                                </th>
-                                <th className="whitespace-nowrap px-7 py-4">
+                                <th className="whitespace-nowrap px-4 py-4">No</th>
+                                <th className="px-4 py-4">Milestone</th>
+                                <th className="whitespace-nowrap px-4 py-4">Status</th>
+                                <th className="whitespace-nowrap px-4 py-4">
                                   Visibilitas
                                 </th>
-                                {!isStaff && (
-                                  <th className="px-7 py-4 text-center">
-                                    Tindakan
-                                  </th>
-                                )}
                               </tr>
                             </thead>
 
@@ -991,11 +712,11 @@ export default function MilestonesClient({
                                   key={milestone.id}
                                   className="border-b border-[#EEEEEE] last:border-b-0"
                                 >
-                                  <td className="px-7 py-4 text-sm text-[#777777]">
+                                  <td className="whitespace-nowrap px-4 py-4 text-sm text-[#777777]">
                                     {String(i + 1).padStart(2, "0")}
                                   </td>
 
-                                  <td className="max-w-[280px] px-7 py-4">
+                                  <td className="max-w-[280px] px-4 py-4">
                                     <p className="truncate text-sm font-medium text-[#1f1e30]">
                                       {milestone.name}
                                     </p>
@@ -1008,7 +729,7 @@ export default function MilestonesClient({
                                   </td>
 
                                   {/* STATUS */}
-                                  <td className="px-7 py-4">
+                                  <td className="whitespace-nowrap px-4 py-4">
                                     <span
                                       className={`inline-flex items-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium ${getStatusStyle(
                                         milestone.status,
@@ -1018,16 +739,9 @@ export default function MilestonesClient({
                                     </span>
                                   </td>
 
-                                  {/* DEADLINE */}
-                                  <td className="whitespace-nowrap px-7 py-4">
-                                    <DeadlineDisplay
-                                      deadline={milestone.due_date}
-                                      status={milestone.status}
-                                    />
-                                  </td>
 
                                   {/* VISIBILITAS */}
-                                  <td className="px-7 py-4 align-middle">
+                                  <td className="px-4 py-4 align-middle">
                                     <div className="flex min-h-full items-center">
                                       {isStaff ? (
                                         <span
@@ -1078,32 +792,6 @@ export default function MilestonesClient({
                                       )}
                                     </div>
                                   </td>
-                                  {!isStaff && (
-                                    <td className="px-7 py-4">
-                                      <div className="flex items-center justify-center gap-2">
-                                        <Link
-                                          href={`/dashboard/milestones/${milestone.id}/edit`}
-                                          className="inline-flex items-center justify-center rounded-lg border border-[#65A30D] bg-[#f1ffcc] px-3 py-1.5 text-sm font-normal text-[#65A30D] transition-colors hover:bg-[#e7f7b8]"
-                                        >
-                                          Edit
-                                        </Link>
-                                        {canDeleteMilestone(milestone) && (
-                                          <button
-                                            type="button"
-                                            disabled={
-                                              loadingId === milestone.id
-                                            }
-                                            onClick={() =>
-                                              openDeleteDialog(milestone)
-                                            }
-                                            className="inline-flex items-center justify-center rounded-lg border border-[#DC2626] bg-[#fce2d3] px-3 py-1.5 text-sm font-normal text-[#DC2626] transition-colors hover:bg-[#f7d3c1] disabled:cursor-not-allowed disabled:opacity-50"
-                                          >
-                                            Hapus
-                                          </button>
-                                        )}
-                                      </div>
-                                    </td>
-                                  )}
                                 </tr>
                               ))}
                             </tbody>
@@ -1141,14 +829,6 @@ export default function MilestonesClient({
                     : "Belum ada milestone yang terdaftar untuk ditampilkan."}
                 </p>
 
-                {!search && !isStaff && (
-                  <Link
-                    href="/dashboard/milestones/new"
-                    className="mt-5 inline-flex items-center justify-center whitespace-nowrap text-sm font-medium text-[#65A30D] transition-colors hover:text-[#4D7C0F]"
-                  >
-                    Tambah Milestone Pertama
-                  </Link>
-                )}
               </div>
             )}
           </div>
@@ -1227,119 +907,10 @@ export default function MilestonesClient({
         </div>
       )}
 
-      {/* POPUP KONFIRMASI HAPUS MILESTONE */}
-      {deleteTarget && canDeleteMilestone(deleteTarget) && (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 px-4 py-6 backdrop-blur-[2px]"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !loadingId) {
-              setDeleteTarget(null);
-              setDeleteError("");
-            }
-          }}
-        >
-          <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="delete-milestone-title"
-            aria-describedby="delete-milestone-description"
-            className="w-full max-w-sm rounded-2xl border border-[#EEEEEE] bg-white p-6 shadow-[0_20px_60px_rgba(0,0,0,0.18)]"
-          >
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#fce2d3] text-[#1f1e30]">
-              <span
-                className="material-symbols-outlined"
-                aria-hidden="true"
-                style={{
-                  fontSize: "28px",
-                  fontWeight: 400,
-                  fontStyle: "normal",
-                  lineHeight: 1,
-                  letterSpacing: "normal",
-                  textTransform: "none",
-                  whiteSpace: "nowrap",
-                  wordWrap: "normal",
-                  direction: "ltr",
-                  fontFeatureSettings: '"liga"',
-                  WebkitFontSmoothing: "antialiased",
-                }}
-              >
-                delete
-              </span>
-            </div>
-
-            <div className="mt-5 text-center">
-              <h2
-                id="delete-milestone-title"
-                className="text-lg font-semibold text-[#1f1e30]"
-              >
-                Hapus Milestone?
-              </h2>
-
-              <p
-                id="delete-milestone-description"
-                className="mx-auto mt-2 max-w-[300px] text-center text-sm leading-6 text-[#777777] [text-wrap:balance]"
-              >
-                Apakah kamu yakin ingin menghapus milestone{" "}
-                <span className="break-words font-semibold text-[#1f1e30] [overflow-wrap:anywhere]">
-                  {deleteTarget.name}
-                </span>
-                ? Data milestone yang dihapus tidak dapat dipulihkan.
-              </p>
-
-              {deleteError && (
-                <p
-                  role="alert"
-                  className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-left text-xs text-red-600"
-                >
-                  {deleteError}
-                </p>
-              )}
-            </div>
-
-            <div className="mt-7 flex flex-col-reverse gap-3 sm:flex-row sm:justify-center">
-              <button
-                type="button"
-                onClick={() => {
-                  setDeleteTarget(null);
-                  setDeleteError("");
-                }}
-                disabled={Boolean(loadingId)}
-                className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[#1f1e30] px-4 text-sm font-normal text-white transition-colors hover:bg-[#333247] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
-              >
-                Batal
-              </button>
-
-              <button
-                type="button"
-                onClick={deleteMilestone}
-                disabled={Boolean(loadingId)}
-                className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[#B7FE1A] px-4 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-60 sm:w-[130px]"
-              >
-                {loadingId ? "Menghapus..." : "Hapus"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </main>
   );
 }
 
-function CalendarIcon() {
-  return (
-    <svg
-      className="h-5 w-5 shrink-0 text-[#777777]"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      aria-hidden="true"
-    >
-      <rect x="3" y="5" width="18" height="16" rx="2" />
-      <path d="M16 3v4M8 3v4M3 10h18" strokeLinecap="round" />
-    </svg>
-  );
-}
 
 function ChevronIcon() {
   return (

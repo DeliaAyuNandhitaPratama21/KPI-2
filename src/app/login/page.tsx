@@ -1,8 +1,9 @@
+
 "use client";
 
 import Image from "next/image";
 import Link from "next/link";
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "../../lib/supabase/client";
 
@@ -18,8 +19,11 @@ const fieldClass =
 const primaryButtonClass =
   "flex h-[54px] w-full items-center justify-center rounded-xl bg-[#B7FE1A] text-sm font-semibold text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50";
 
+const VALID_ROLES = ["Admin", "Project Manager", "Staff"];
+
 export default function LoginPage() {
   const router = useRouter();
+  const loginInProgress = useRef(false);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -30,6 +34,9 @@ export default function LoginPage() {
   async function handleLogin(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
+    if (loginInProgress.current) return;
+
+    loginInProgress.current = true;
     setLoading(true);
     setError("");
 
@@ -42,6 +49,7 @@ export default function LoginPage() {
           password,
         });
 
+      // Kredensial salah cukup ditampilkan sebagai notifikasi.
       if (loginError || !data.user) {
         setError("Email atau password salah.");
         return;
@@ -49,27 +57,58 @@ export default function LoginPage() {
 
       const { data: profile, error: profileError } = await supabase
         .from("users")
-        .select("role")
+        .select("id, role")
         .eq("id", data.user.id)
-        .single();
+        .maybeSingle();
 
-      if (
-        profileError ||
-        !profile?.role ||
-        !["Admin", "Project Manager", "Staff"].includes(profile.role)
-      ) {
+      if (profileError) {
+        console.error(
+          "Gagal mengambil profil saat login:",
+          profileError,
+        );
+
         await supabase.auth.signOut();
+
         setError(
-          "Role akun tidak valid atau tidak ditemukan. Hubungi administrator.",
+          "Gagal memeriksa profil akun. Silakan coba lagi atau hubungi administrator.",
         );
         return;
       }
 
+      if (!profile) {
+        console.error(
+          "Profil pengguna tidak ditemukan:",
+          data.user.id,
+        );
+
+        await supabase.auth.signOut();
+
+        setError(
+          "Profil akun tidak ditemukan. Hubungi administrator.",
+        );
+        return;
+      }
+
+      const role = String(profile.role || "").trim();
+
+      if (!VALID_ROLES.includes(role)) {
+        console.error("Role akun tidak valid:", profile.role);
+
+        await supabase.auth.signOut();
+
+        setError("Role akun tidak valid. Hubungi administrator.");
+        return;
+      }
+
       router.replace("/dashboard");
-      router.refresh();
-    } catch {
-      setError("Terjadi kesalahan saat login. Silakan coba lagi.");
+    } catch (err) {
+      console.error("Login unexpected error:", err);
+
+      setError(
+        "Terjadi kesalahan saat login. Silakan periksa koneksi internet dan coba lagi.",
+      );
     } finally {
+      loginInProgress.current = false;
       setLoading(false);
     }
   }
@@ -82,7 +121,6 @@ export default function LoginPage() {
       />
 
       <section className="w-full max-w-[440px]">
-        {/* LOGO */}
         <div className="mb-8 flex justify-center">
           <Image
             src="/images/enika%20logo%20hitam.png"
@@ -94,9 +132,7 @@ export default function LoginPage() {
           />
         </div>
 
-        {/* CARD LOGIN */}
         <div className="w-full rounded-[22px] border border-[#EEEEEE] bg-white p-6 shadow-[0_2px_10px_rgba(31,30,48,0.04)] sm:p-8">
-          {/* HEADER */}
           <div className="mb-7">
             <h1 className="text-3xl font-semibold tracking-tight text-[#1f1e30] sm:text-[32px]">
               Welcome Back
@@ -107,19 +143,16 @@ export default function LoginPage() {
             </p>
           </div>
 
-          {/* FORM LOGIN */}
           <form onSubmit={handleLogin} className="space-y-4">
-            {/* ERROR */}
             {error && (
               <div
                 role="alert"
-                className="w-full break-words rounded-xl border border-[#E7E5E4] bg-[#F5F5F4] px-4 py-3 text-sm text-[#57534E]"
+                className="w-full break-words rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600"
               >
                 {error}
               </div>
             )}
 
-            {/* EMAIL */}
             <div>
               <label htmlFor="email" className="sr-only">
                 Email
@@ -147,7 +180,6 @@ export default function LoginPage() {
               </div>
             </div>
 
-            {/* PASSWORD */}
             <div>
               <label htmlFor="password" className="sr-only">
                 Password
@@ -177,7 +209,9 @@ export default function LoginPage() {
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={
-                    showPassword ? "Sembunyikan password" : "Tampilkan password"
+                    showPassword
+                      ? "Sembunyikan password"
+                      : "Tampilkan password"
                   }
                   aria-pressed={showPassword}
                   disabled={loading}
@@ -193,7 +227,6 @@ export default function LoginPage() {
               </div>
             </div>
 
-            {/* LUPA PASSWORD */}
             <div className="flex justify-end pt-1">
               <Link
                 href="/forgot-password"
@@ -203,7 +236,6 @@ export default function LoginPage() {
               </Link>
             </div>
 
-            {/* TOMBOL LOGIN */}
             <button
               type="submit"
               disabled={loading}

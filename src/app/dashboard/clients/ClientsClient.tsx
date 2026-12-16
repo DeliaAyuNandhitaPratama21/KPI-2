@@ -281,9 +281,24 @@ export default function ClientsClient({
     setPendingSuccessMessage(message);
     setAwaitingRemovedClientId(clientId);
 
-    queryClient.invalidateQueries({
-      queryKey: ["clients"],
-    });
+    // Perbarui cache klien dan data yang berkaitan dengan proyek.
+    const queryKeys = [
+      ["clients"],
+      ["projects"],
+      ["tasks"],
+      ["milestones"],
+      ["files"],
+      ["project_updates"],
+      ["updates"],
+      ["notifications"],
+      ["activity_logs"],
+    ];
+
+    void Promise.all(
+      queryKeys.map((queryKey) =>
+        queryClient.invalidateQueries({ queryKey }),
+      ),
+    );
   };
 
   return (
@@ -499,12 +514,6 @@ export default function ClientsClient({
                             String(client.id),
                             "Klien berhasil diarsipkan.",
                           );
-
-                          // Perbarui cache proyek karena proyek milik klien
-                          // juga ikut diarsipkan.
-                          queryClient.invalidateQueries({
-                            queryKey: ["projects"],
-                          });
                         }}
                       />
                     </td>

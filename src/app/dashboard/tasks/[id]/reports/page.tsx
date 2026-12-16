@@ -12,6 +12,7 @@ type Task = {
   title: string | null;
   description: string | null;
   status: string | null;
+  client_visible: boolean;
   assigned_to: string | null;
   project_id: number | string;
   projects: {
@@ -67,6 +68,9 @@ export default function TaskReportsPage() {
     Record<string, { status: string; feedback: string }>
   >({});
   const [savingReviewId, setSavingReviewId] = useState<string | null>(null);
+  const [savingVisibilityId, setSavingVisibilityId] = useState<string | null>(
+    null,
+  );
   const [editingReviewId, setEditingReviewId] = useState<string | null>(null);
 
   const [currentUserId, setCurrentUserId] = useState("");
@@ -81,8 +85,6 @@ export default function TaskReportsPage() {
   const [existingImageUrl, setExistingImageUrl] = useState<string | null>(null);
   const [removeExistingImage, setRemoveExistingImage] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<TaskReport | null>(null);
 
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
@@ -103,23 +105,31 @@ export default function TaskReportsPage() {
   const isStaff = role === "Staff";
   const isProjectManager = role === "Project Manager";
 
-  // Task terkunci jika salah satu laporannya sudah disetujui PM/Admin.
+  // Task terkunci jika laporannya sudah disetujui PM/Admin.
   const hasApprovedReport = reports.some(
     (report) => reviews[report.id]?.review_status === "Disetujui",
   );
 
-  // Staff tidak dapat membuat laporan baru setelah ada laporan yang disetujui.
+  // Staff hanya dapat membuat laporan jika task belum memiliki laporan.
   const canCreateReport =
-    isStaff && task?.assigned_to === currentUserId && !hasApprovedReport;
+    isStaff && task?.assigned_to === currentUserId && reports.length === 0;
 
   const canUpdateTaskStatus =
     isStaff && task?.assigned_to === currentUserId && !hasApprovedReport;
+
+  // Alur perubahan status yang dapat dilakukan Staff.
+  const isAllowedStaffStatusTransition = (from: string, to: string) =>
+    (from === "Pending" && to === "In Progress") ||
+    (from === "In Progress" && to === "Ditunda") ||
+    (from === "Ditunda" && to === "In Progress");
 
   const canManageReport = (report: TaskReport) =>
     isStaff &&
     report.created_by === currentUserId &&
     task?.assigned_to === currentUserId &&
     reviews[report.id]?.review_status !== "Disetujui";
+
+  const editableReport = reports.find((report) => canManageReport(report));
 
   const hasEditChanges = editingId
     ? (() => {
@@ -276,6 +286,7 @@ export default function TaskReportsPage() {
           title,
           description,
           status,
+          client_visible,
           assigned_to,
           project_id,
           projects (
@@ -348,23 +359,21 @@ export default function TaskReportsPage() {
     // Status NULL diperlakukan sebagai Pending, sesuai tampilan.
     const currentStatus = task.status || "Pending";
 
-    // Staff dapat memulai task (Pending -> In Progress) atau menyelesaikannya (In Progress -> Completed).
-    if (isStaff) {
-      const allowedStaffTransition =
-        (currentStatus === "Pending" &&
-          ["In Progress", "Completed"].includes(statusDraft)) ||
-        (currentStatus === "In Progress" && statusDraft === "Completed") ||
-        (currentStatus === "Completed" && statusDraft === "In Progress");
-
-      if (!allowedStaffTransition) {
-        setErrorMessage(
-          "Staff hanya dapat memulai atau menyelesaikan tugas sesuai statusnya.",
-        );
-        return;
-      }
+    // Staff hanya dapat mengikuti alur Pending -> In Progress -> Ditunda,
+    // lalu Ditunda -> In Progress. Status Completed ditetapkan saat laporan disetujui.
+    if (
+      isStaff &&
+      !isAllowedStaffStatusTransition(currentStatus, statusDraft)
+    ) {
+      setErrorMessage(
+        "Perubahan status tugas tidak sesuai dengan alur yang diizinkan.",
+      );
+      return;
     }
 
-    if (!["Pending", "In Progress", "Completed"].includes(statusDraft)) {
+    if (
+      !["Pending", "In Progress", "Ditunda", "Completed"].includes(statusDraft)
+    ) {
       setErrorMessage("Status tugas tidak valid.");
       return;
     }
@@ -382,7 +391,14 @@ export default function TaskReportsPage() {
     try {
       let updateQuery = supabase
         .from("tasks")
-        .update({ status: statusDraft })
+        .update({
+          status: statusDraft,
+          // Tugas otomatis ditampilkan kepada klien ketika mulai dikerjakan
+          // atau ketika ditunda. Status lain tidak mengubah pilihan visibilitas.
+          ...(statusDraft === "In Progress" || statusDraft === "Ditunda"
+            ? { client_visible: true }
+            : {}),
+        })
         .eq("id", task.id);
 
       if (isStaff) {
@@ -396,108 +412,224 @@ export default function TaskReportsPage() {
       }
 
       const { data: updatedTask, error: updateError } = await updateQuery
-        .select("id, project_id, title, status")
+        .select("id, project_id, title, status, client_visible")
         .single();
 
       if (updateError || !updatedTask) {
         throw updateError || new Error("Status tugas gagal diperbarui.");
       }
 
-      const previousStatus = task.status || "Pending";
-
       setTask((current) =>
-        current ? { ...current, status: updatedTask.status } : current,
+        current
+          ? {
+              ...current,
+              status: updatedTask.status,
+              client_visible: updatedTask.client_visible,
+            }
+          : current,
       );
       setStatusDraft(updatedTask.status || "Pending");
 
-      // Perbarui daftar tugas karena cache React Query disimpan tanpa kedaluwarsa otomatis.
+      // Activity log perubahan task dicatat oleh trigger database
+      // trigger_task_activity melalui fungsi log_task_activity().
+      // Jangan panggil create_activity_log() lagi di sini agar tidak tercatat
+      // dua kali dan tidak terkena validasi RPC yang terpisah.
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
 
       setSuccessMessage("Status tugas berhasil diperbarui.");
-
-      const { error: logError } = await createActivityLog({
-        action: "UPDATE_TASK",
-        description: `Memperbarui status tugas "${updatedTask.title || task.title || "Tanpa judul"}"`,
-        projectId: updatedTask.project_id,
-        metadata: {
-          task_id: updatedTask.id,
-          old_data: { status: previousStatus },
-          new_data: { status: updatedTask.status },
-        },
-      });
-
-      if (logError) {
-        console.error("Gagal mencatat aktivitas perubahan status:", logError);
-      }
     } catch (error: any) {
-      console.error("Detail gagal memperbarui status tugas:", {
-        message: error?.message,
-        code: error?.code,
-        details: error?.details,
-        hint: error?.hint,
-      });
-
-      setErrorMessage(
-        error?.message || error?.details || "Gagal memperbarui status tugas.",
+      console.error("GAGAL UPDATE STATUS:", error);
+      console.error("ERROR MESSAGE:", error?.message);
+      console.error("ERROR CODE:", error?.code);
+      console.error("ERROR DETAILS:", error?.details);
+      console.error("ERROR HINT:", error?.hint);
+      console.error(
+        "ERROR JSON:",
+        JSON.stringify(error, Object.getOwnPropertyNames(error)),
       );
+
+      setErrorMessage(error?.message || "Gagal memperbarui status tugas.");
     } finally {
       setSavingStatus(false);
     }
   }
 
-  async function handleReportVisibilityUpdate(
-    report: TaskReport,
-    nextVisibility: boolean,
-  ) {
-    if (!isAdmin && !isProjectManager) return;
+  async function handleReviewSave(report: TaskReport) {
+    if ((!isAdmin && !isProjectManager) || savingReviewId) return;
 
+    const draft = reviewDrafts[report.id];
+    if (!draft) return;
+
+    // Status awal "Belum Ditinjau" bukan pilihan keputusan PM/Admin.
+    if (!["Perlu Perbaikan", "Disetujui"].includes(draft.status)) {
+      setErrorMessage(
+        "Pilih status peninjauan: Perlu Perbaikan atau Disetujui.",
+      );
+      return;
+    }
+
+    setSavingReviewId(report.id);
     setErrorMessage("");
     setSuccessMessage("");
 
     try {
-      const { data: updatedReport, error } = await supabase
+      // Ambil identitas sesi terbaru agar reviewed_by selalu sesuai auth.uid().
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        throw authError || new Error("Sesi pengguna tidak ditemukan. Silakan login kembali.");
+      }
+
+      // PM hanya boleh meninjau laporan pada proyek yang PIC-nya adalah dirinya.
+      if (isProjectManager && task?.projects?.pic_id !== user.id) {
+        throw new Error("Kamu bukan Project Manager/PIC untuk proyek tugas ini.");
+      }
+
+      const payload = {
+        report_id: report.id,
+        review_status: draft.status,
+        feedback: draft.feedback.trim() || null,
+        reviewed_by: user.id,
+        updated_at: new Date().toISOString(),
+      };
+
+      // Hindari UPSERT untuk baris yang sudah ada.
+      // UPSERT menjalankan jalur INSERT ... ON CONFLICT yang tetap dapat
+      // terkena pemeriksaan INSERT RLS. Jika review sudah ada, lakukan UPDATE.
+      const existingReview = reviews[report.id];
+
+      const reviewQuery = existingReview
+        ? supabase
+            .from("task_report_reviews")
+            .update({
+              review_status: payload.review_status,
+              feedback: payload.feedback,
+              reviewed_by: payload.reviewed_by,
+              updated_at: payload.updated_at,
+            })
+            .eq("report_id", report.id)
+        : supabase
+            .from("task_report_reviews")
+            .insert(payload);
+
+      const { data, error } = await reviewQuery
+        .select("report_id, review_status, feedback, reviewed_by, updated_at")
+        .single();
+
+      if (error) throw error;
+
+      const previousReviewStatus =
+        reviews[report.id]?.review_status ?? "Belum Ditinjau";
+
+      setReviews((prev) => ({
+        ...prev,
+        [report.id]: data as TaskReportReview,
+      }));
+
+      // Sinkronkan tampilan lokal dengan trigger database ketika status berubah.
+      // Jika status tetap Disetujui, pertahankan pilihan visibilitas manual PM/Admin.
+      if (previousReviewStatus !== draft.status) {
+        setReports((prev) =>
+          prev.map((item) =>
+            item.id === report.id
+              ? { ...item, client_visible: draft.status === "Disetujui" }
+              : item,
+          ),
+        );
+      }
+
+      // Jika laporan disetujui, ubah status task menjadi Completed.
+      if (draft.status === "Disetujui") {
+        setTask((prev) => (prev ? { ...prev, status: "Completed" } : prev));
+
+        await queryClient.invalidateQueries({
+          queryKey: ["tasks"],
+        });
+      }
+
+      setSuccessMessage("Peninjauan dan feedback berhasil disimpan.");
+
+      setEditingReviewId(null);
+
+      // Scroll ke atas setelah laporan berhasil disetujui.
+      if (draft.status === "Disetujui") {
+        window.scrollTo({
+          top: 0,
+          behavior: "smooth",
+        });
+      }
+    } catch (error) {
+      console.error("Gagal menyimpan peninjauan laporan:", error);
+
+      setErrorMessage(
+        error instanceof Error ? error.message : "Gagal menyimpan peninjauan.",
+      );
+    } finally {
+      setSavingReviewId(null);
+    }
+  }
+
+  async function handleVisibilityToggle(report: TaskReport) {
+    if ((!isAdmin && !isProjectManager) || savingVisibilityId) return;
+
+    if (reviews[report.id]?.review_status !== "Disetujui") {
+      setErrorMessage(
+        "Hanya laporan yang disetujui yang dapat ditampilkan kepada klien.",
+      );
+      return;
+    }
+
+    const nextVisibility = !report.client_visible;
+    setSavingVisibilityId(report.id);
+    setErrorMessage("");
+    setSuccessMessage("");
+
+    try {
+      const { data, error } = await supabase
         .from("task_reports")
         .update({ client_visible: nextVisibility })
         .eq("id", report.id)
         .select("id, client_visible")
         .single();
 
-      if (error || !updatedReport) {
+      if (error || !data) {
         throw error || new Error("Visibilitas laporan gagal diperbarui.");
       }
 
-      setReports((current) =>
-        current.map((item) =>
+      setReports((prev) =>
+        prev.map((item) =>
           item.id === report.id
-            ? { ...item, client_visible: updatedReport.client_visible }
+            ? { ...item, client_visible: data.client_visible }
             : item,
         ),
       );
 
-      setSuccessMessage(
-        nextVisibility
-          ? "Laporan ditampilkan kepada klien."
-          : "Laporan disembunyikan dari klien.",
-      );
-
       const { error: logError } = await createActivityLog({
         action: "UPDATE_TASK",
-        description: `${nextVisibility ? "Menampilkan" : "Menyembunyikan"} laporan tugas kepada client`,
+        description: `${data.client_visible ? "Menampilkan" : "Menyembunyikan"} laporan tugas kepada klien`,
         projectId: task?.project_id,
         metadata: {
-          task_id: report.task_id,
+          task_id: taskId,
           report_id: report.id,
-          old_data: { client_visible: report.client_visible },
-          new_data: { client_visible: updatedReport.client_visible },
+          client_visible: data.client_visible,
         },
       });
 
       if (logError) {
         console.error(
-          "Gagal mencatat aktivitas visibilitas laporan:",
+          "Gagal mencatat perubahan visibilitas laporan:",
           logError,
         );
       }
+
+      setSuccessMessage(
+        data.client_visible
+          ? "Laporan berhasil ditampilkan kepada klien."
+          : "Laporan berhasil disembunyikan dari klien.",
+      );
     } catch (error) {
       console.error("Gagal mengubah visibilitas laporan:", error);
       setErrorMessage(
@@ -505,43 +637,8 @@ export default function TaskReportsPage() {
           ? error.message
           : "Gagal mengubah visibilitas laporan.",
       );
-    }
-  }
-
-  async function handleReviewSave(report: TaskReport) {
-    if ((!isAdmin && !isProjectManager) || savingReviewId) return;
-    const draft = reviewDrafts[report.id];
-    if (!draft) return;
-    setSavingReviewId(report.id);
-    setErrorMessage("");
-    setSuccessMessage("");
-    try {
-      const payload = {
-        report_id: report.id,
-        review_status: draft.status,
-        feedback: draft.feedback.trim() || null,
-        reviewed_by: currentUserId,
-        updated_at: new Date().toISOString(),
-      };
-      const { data, error } = await supabase
-        .from("task_report_reviews")
-        .upsert(payload, { onConflict: "report_id" })
-        .select("report_id, review_status, feedback, reviewed_by, updated_at")
-        .single();
-      if (error) throw error;
-      setReviews((prev) => ({
-        ...prev,
-        [report.id]: data as TaskReportReview,
-      }));
-      setSuccessMessage("Peninjauan dan feedback berhasil disimpan.");
-      setEditingReviewId(null);
-    } catch (error) {
-      console.error("Gagal menyimpan peninjauan laporan:", error);
-      setErrorMessage(
-        error instanceof Error ? error.message : "Gagal menyimpan peninjauan.",
-      );
     } finally {
-      setSavingReviewId(null);
+      setSavingVisibilityId(null);
     }
   }
 
@@ -552,14 +649,10 @@ export default function TaskReportsPage() {
 
     if (!canCreateReport && !editingId) return;
 
-    // Staff hanya mengirim laporan pengerjaan saat task sedang In Progress atau Completed.
-    if (
-      isStaff &&
-      !editingId &&
-      !["In Progress", "Completed"].includes(task?.status || "")
-    ) {
+    // Staff hanya mengirim laporan saat task sedang In Progress.
+    if (isStaff && !editingId && task?.status !== "In Progress") {
       setErrorMessage(
-        "Tugas harus berstatus Dalam Proses atau Selesai sebelum laporan dikirim.",
+        "Tugas harus berstatus Berjalan sebelum laporan dikirim.",
       );
       return;
     }
@@ -686,61 +779,6 @@ export default function TaskReportsPage() {
     setErrorMessage("");
   }
 
-  function handleDelete(report: TaskReport) {
-    if (!canManageReport(report) || deletingId) return;
-    setErrorMessage("");
-    setDeleteTarget(report);
-  }
-
-  async function confirmDeleteReport() {
-    const report = deleteTarget;
-    if (!report || !canManageReport(report) || deletingId) return;
-
-    setDeletingId(report.id);
-    setErrorMessage("");
-    setSuccessMessage("");
-
-    try {
-      const { error } = await supabase
-        .from("task_reports")
-        .delete()
-        .eq("id", report.id);
-
-      if (error) throw error;
-      if (report.image_path) {
-        const { error: imageDeleteError } = await supabase.storage
-          .from("task-report-images")
-          .remove([report.image_path]);
-        if (imageDeleteError)
-          console.error("Gagal menghapus gambar laporan:", imageDeleteError);
-      }
-
-      setReports((current) => current.filter((item) => item.id !== report.id));
-
-      if (editingId === report.id) {
-        setEditingId(null);
-        setContent("");
-        setSelectedImage(null);
-        setImagePreview(null);
-        setExistingImagePath(null);
-        setExistingImageUrl(null);
-        setRemoveExistingImage(false);
-      }
-
-      setDeleteTarget(null);
-      setSuccessMessage("Laporan berhasil dihapus.");
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    } catch (error) {
-      console.error("Gagal menghapus laporan:", error);
-
-      setErrorMessage(
-        error instanceof Error ? error.message : "Gagal menghapus laporan.",
-      );
-    } finally {
-      setDeletingId(null);
-    }
-  }
-
   if (loading) {
     return (
       <main className="flex min-h-[60vh] items-center justify-center bg-[#f7f7f5]">
@@ -852,7 +890,7 @@ export default function TaskReportsPage() {
                         Pilih status
                       </option>
                       <option value="In Progress">Berjalan</option>
-                      <option value="Completed">Selesai</option>
+                      <option value="Ditunda">Ditunda</option>
                     </select>
                     <svg
                       className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#777777]"
@@ -875,15 +913,9 @@ export default function TaskReportsPage() {
                       savingStatus ||
                       statusDraft === (task.status || "Pending") ||
                       (isStaff &&
-                        !(
-                          ((task.status || "Pending") === "Pending" &&
-                            ["In Progress", "Completed"].includes(
-                              statusDraft,
-                            )) ||
-                          ((task.status || "Pending") === "In Progress" &&
-                            statusDraft === "Completed") ||
-                          ((task.status || "Pending") === "Completed" &&
-                            statusDraft === "In Progress")
+                        !isAllowedStaffStatusTransition(
+                          task.status || "Pending",
+                          statusDraft,
                         ))
                     }
                     className="inline-flex h-[54px] w-full items-center justify-center rounded-xl bg-[#B7FE1A] px-5 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
@@ -896,9 +928,11 @@ export default function TaskReportsPage() {
                   <div className="mt-2 flex min-h-[54px] w-full items-center rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] px-4 py-3 text-sm text-[#1f1e30]">
                     {task.status === "In Progress"
                       ? "Berjalan"
-                      : task.status === "Completed"
-                        ? "Selesai"
-                        : "Belum Dimulai"}
+                      : task.status === "Ditunda"
+                        ? "Ditunda"
+                        : task.status === "Completed"
+                          ? "Selesai"
+                          : "Belum Dimulai"}
                   </div>
 
                   {hasApprovedReport && (
@@ -912,15 +946,11 @@ export default function TaskReportsPage() {
             </div>
           )}
 
-          {isStaff && hasApprovedReport && (
-            <div className="mt-6 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] px-4 py-3">
-              <p className="text-sm text-[#777777]">
-                Laporan baru tidak dapat dibuat karena laporan tugas sudah disetujui PM/Admin.
-              </p>
-            </div>
-          )}
-
-          {canCreateReport && (
+          {(canCreateReport ||
+            (editingId !== null &&
+              reports.some(
+                (report) => report.id === editingId && canManageReport(report),
+              ))) && (
             <div className="mt-6">
               <form onSubmit={handleSubmit}>
                 <label
@@ -1053,60 +1083,37 @@ export default function TaskReportsPage() {
 
         {/* RIWAYAT LAPORAN */}
         <section className="overflow-hidden rounded-2xl border border-[#EEEEEE] bg-white shadow-[0_2px_10px_rgba(31,30,48,0.04)]">
-          <div className="border-b border-[#EEEEEE] px-5 py-5 sm:px-8">
+          <div className="flex items-center justify-between gap-3 border-b border-[#EEEEEE] px-5 py-5 sm:px-8">
             <h2 className="text-lg font-semibold text-[#1f1e30]">
-              Riwayat Laporan
+              Laporan Tugas
             </h2>
 
-            <p className="mt-1 text-sm text-[#777777]">
-              {reports.length} laporan tercatat
-            </p>
+            {editableReport && (
+              <button
+                type="button"
+                onClick={() => handleEdit(editableReport)}
+                className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#65A30D] bg-[#f1ffcc] px-3 py-1.5 text-sm font-normal text-[#65A30D] transition-colors hover:bg-[#e7f7b8]"
+              >
+                Edit
+              </button>
+            )}
           </div>
 
           {reports.length > 0 ? (
             <div className="divide-y divide-[#EEEEEE]">
               {reports.map((report) => (
                 <article key={report.id} className="px-5 py-6 sm:px-8">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div>
-                      <p className="text-sm font-semibold text-[#1f1e30]">
-                        {report.creatorName}
-                      </p>
-
-                      <p className="mt-1 text-xs text-[#999999]">
-                        {report.creatorRole}
-                        {report.creatorRole ? " • " : ""}
-                        {formatDate(report.created_at)}
-                        {report.updated_at !== report.created_at &&
-                          " • Diperbarui"}
-                      </p>
-                    </div>
-
-                    {canManageReport(report) && (
-                      <div className="flex shrink-0 items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleEdit(report)}
-                          className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#65A30D] bg-[#f1ffcc] px-3 py-1.5 text-sm font-normal text-[#65A30D] transition-colors hover:bg-[#e7f7b8]"
-                        >
-                          Edit
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(report)}
-                          disabled={deletingId === report.id}
-                          className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#DC2626] bg-[#fce2d3] px-3 py-1.5 text-sm font-normal text-[#DC2626] transition-colors hover:bg-[#f7d3c1] disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          {deletingId === report.id ? "Menghapus..." : "Hapus"}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
                   <p className="mt-3 line-clamp-2 whitespace-pre-wrap break-words text-sm leading-6 text-[#555563]">
                     {report.content}
                   </p>
+
+                  <p className="mt-2 text-xs text-[#888888]">
+                    {new Date(report.updated_at).getTime() >
+                    new Date(report.created_at).getTime()
+                      ? `Diperbarui: ${formatDate(report.updated_at)}`
+                      : `Dibuat: ${formatDate(report.created_at)}`}
+                  </p>
+
                   {report.image_url && (
                     <div className="mt-4">
                       <a
@@ -1145,8 +1152,12 @@ export default function TaskReportsPage() {
                                 ...prev,
                                 [report.id]: {
                                   status:
-                                    reviews[report.id]?.review_status ??
-                                    "Belum Ditinjau",
+                                    reviews[report.id]?.review_status ===
+                                      "Disetujui" ||
+                                    reviews[report.id]?.review_status ===
+                                      "Perlu Perbaikan"
+                                      ? reviews[report.id].review_status
+                                      : "",
                                   feedback: reviews[report.id]?.feedback ?? "",
                                 },
                               }));
@@ -1167,10 +1178,7 @@ export default function TaskReportsPage() {
                             </label>
                             <div className="relative">
                               <select
-                                value={
-                                  reviewDrafts[report.id]?.status ??
-                                  "Belum Ditinjau"
-                                }
+                                value={reviewDrafts[report.id]?.status ?? ""}
                                 onChange={(e) =>
                                   setReviewDrafts((prev) => ({
                                     ...prev,
@@ -1182,9 +1190,13 @@ export default function TaskReportsPage() {
                                 }
                                 className="h-[54px] w-full appearance-none rounded-xl border border-[#EEEEEE] bg-white px-4 pr-10 text-sm font-normal text-[#1f1e30] outline-none transition-colors focus:border-[#1f1e30]"
                               >
-                                <option>Belum Ditinjau</option>
-                                <option>Perlu Perbaikan</option>
-                                <option>Disetujui</option>
+                                <option value="" disabled hidden>
+                                  Pilih status peninjauan
+                                </option>
+                                <option value="Perlu Perbaikan">
+                                  Perlu Perbaikan
+                                </option>
+                                <option value="Disetujui">Disetujui</option>
                               </select>
                               <svg
                                 className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#777777]"
@@ -1202,7 +1214,7 @@ export default function TaskReportsPage() {
                           </div>
                           <div>
                             <label className="mb-2 block text-sm font-medium text-[#1f1e30]">
-                              Feedback untuk Staff
+                              Catatan Peninjauan
                             </label>
                             <textarea
                               value={reviewDrafts[report.id]?.feedback ?? ""}
@@ -1212,6 +1224,7 @@ export default function TaskReportsPage() {
                                   [report.id]: {
                                     status:
                                       prev[report.id]?.status ??
+                                      reviews[report.id]?.review_status ??
                                       "Belum Ditinjau",
                                     feedback: e.target.value,
                                   },
@@ -1222,34 +1235,6 @@ export default function TaskReportsPage() {
                               className="w-full resize-y rounded-xl border border-[#EEEEEE] bg-white px-4 py-3 text-sm leading-6 text-[#1f1e30] outline-none transition-colors placeholder:text-[#999999] focus:border-[#1f1e30]"
                             />
                           </div>
-                          {(isAdmin || isProjectManager) && (
-                            <div className="mt-2 flex items-start gap-3 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] p-4">
-                              <input
-                                id={`report-client-visible-${report.id}`}
-                                type="checkbox"
-                                checked={report.client_visible}
-                                onChange={(event) =>
-                                  handleReportVisibilityUpdate(
-                                    report,
-                                    event.target.checked,
-                                  )
-                                }
-                                aria-label="Tampilkan laporan kepada klien"
-                                className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#B7FE1A]"
-                              />
-                              <div>
-                                <p className="text-sm font-medium text-[#1f1e30]">
-                                  Tampilkan laporan kepada klien
-                                </p>
-                                <p className="mt-1 text-sm leading-6 text-[#777777]">
-                                  Laporan tugas Staff akan ditampilkan pada
-                                  halaman proyek publik setelah disetujui.
-                                  Catatan peninjauan tidak ditampilkan kepada
-                                  klien.
-                                </p>
-                              </div>
-                            </div>
-                          )}
                           <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
                             <button
                               type="button"
@@ -1285,12 +1270,23 @@ export default function TaskReportsPage() {
                         </div>
                       ) : (
                         <div className="mt-3">
-                          <div className="mt-3">
-                            <p className="whitespace-pre-wrap break-words text-sm leading-6 text-[#555563]">
+                          <div className="rounded-lg border border-[#eeeeee] bg-white px-3 py-3">
+                            <p className="text-xs font-medium text-[#777777]">
+                              Peninjauan
+                            </p>
+
+                            <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-[#333333]">
                               {reviews[report.id]?.feedback ||
-                                "Belum ada feedback."}
+                                "Belum ada peninjauan."}
                             </p>
                           </div>
+
+                          {reviews[report.id]?.updated_at && (
+                            <p className="mt-2 text-xs text-[#888888]">
+                              Diperbarui:{" "}
+                              {formatDate(reviews[report.id].updated_at)}
+                            </p>
+                          )}
                         </div>
                       )
                     ) : (
@@ -1313,6 +1309,38 @@ export default function TaskReportsPage() {
                       </div>
                     )}
                   </div>
+
+                  {(isAdmin || isProjectManager) &&
+                    reviews[report.id]?.review_status === "Disetujui" && (
+                      <div className="mt-4 rounded-xl border border-[#EEEEEE] p-4">
+                        <label className="flex cursor-pointer items-start gap-3">
+                          <input
+                            type="checkbox"
+                            checked={report.client_visible}
+                            onChange={() => handleVisibilityToggle(report)}
+                            disabled={savingVisibilityId === report.id}
+                            className="mt-1 h-4 w-4 rounded border-[#D1D5DB] accent-[#B7FE1A] disabled:cursor-not-allowed"
+                          />
+
+                          <span className="flex flex-col gap-1">
+                            <span className="text-sm font-medium text-[#1f1e30]">
+                              Tampilkan laporan kepada klien
+                            </span>
+
+                            <span className="text-xs leading-5 text-[#777777]">
+                              Jika dinonaktifkan, laporan tidak ditampilkan pada
+                              halaman publik proyek.
+                            </span>
+
+                            {savingVisibilityId === report.id && (
+                              <span className="text-xs text-[#777777]">
+                                Menyimpan...
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      </div>
+                    )}
                 </article>
               ))}
             </div>
@@ -1338,76 +1366,6 @@ export default function TaskReportsPage() {
           )}
         </section>
       </div>
-
-      {/* POPUP KONFIRMASI HAPUS LAPORAN */}
-      {deleteTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 py-6 backdrop-blur-sm"
-          onClick={() => {
-            if (deletingId === null) setDeleteTarget(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-report-title"
-            className="w-full max-w-sm rounded-2xl border border-[#EEEEEE] bg-white p-6 shadow-xl sm:p-7"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#fce2d3] text-[#1f1e30]">
-              <span
-                className="material-symbols-outlined"
-                aria-hidden="true"
-                style={{
-                  fontSize: "28px",
-                  fontWeight: 400,
-                  fontStyle: "normal",
-                  lineHeight: 1,
-                  letterSpacing: "normal",
-                  textTransform: "none",
-                  whiteSpace: "nowrap",
-                  wordWrap: "normal",
-                  direction: "ltr",
-                  fontFeatureSettings: '"liga"',
-                  WebkitFontSmoothing: "antialiased",
-                }}
-              >
-                delete
-              </span>
-            </div>
-
-            <h2
-              id="delete-report-title"
-              className="mt-5 text-center text-lg font-semibold text-[#1f1e30]"
-            >
-              Hapus Laporan?
-            </h2>
-            <p className="mx-auto mt-4 max-w-[300px] text-center text-sm leading-6 text-[#777777] [text-wrap:balance]">
-              Apakah kamu yakin ingin menghapus laporan ini? Data laporan yang
-              dihapus tidak dapat dipulihkan.
-            </p>
-
-            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-center">
-              <button
-                type="button"
-                disabled={deletingId !== null}
-                onClick={() => setDeleteTarget(null)}
-                className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#1f1e30] px-5 text-sm font-normal text-white transition-colors hover:bg-[#333247] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={deletingId !== null}
-                onClick={confirmDeleteReport}
-                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-5 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
-              >
-                {deletingId !== null ? "Menghapus..." : "Hapus"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </main>
   );
 }

@@ -44,12 +44,7 @@ const TEXT = {
     "inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-4 text-sm font-[500] text-[#1f1e30] transition-colors hover:bg-[#a8ed12] sm:w-[130px]",
 };
 
-export default function UpdatesClient({
-  updates,
-  users,
-  search,
-  role,
-}: Props) {
+export default function UpdatesClient({ updates, users, search, role }: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const [supabase] = useState(() => createClient());
@@ -308,7 +303,8 @@ export default function UpdatesClient({
       !visibilityTarget ||
       !canChangeVisibility(visibilityTarget) ||
       loadingId !== null
-    ) return;
+    )
+      return;
 
     const item = visibilityTarget;
     const newVisibility = !item.client_visible;
@@ -371,11 +367,8 @@ export default function UpdatesClient({
   };
 
   const deleteUpdate = async () => {
-    if (
-      !deleteTarget ||
-      !canDeleteUpdate(deleteTarget) ||
-      loadingId !== null
-    ) return;
+    if (!deleteTarget || !canDeleteUpdate(deleteTarget) || loadingId !== null)
+      return;
 
     const target = deleteTarget;
     setLoadingId(target.id);
@@ -543,32 +536,7 @@ export default function UpdatesClient({
                       </div>
                     </div>
 
-                    <div className="flex w-full flex-wrap items-center gap-5 sm:ml-auto sm:w-auto sm:flex-nowrap sm:justify-end sm:gap-6">
-                      <div className="flex min-w-[145px] flex-none items-center gap-3">
-                        <svg
-                          className="h-5 w-5 shrink-0 text-[#777777]"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.8"
-                          aria-hidden="true"
-                        >
-                          <rect x="3" y="5" width="18" height="16" rx="2" />
-                          <path
-                            d="M16 3v4M8 3v4M3 10h18"
-                            strokeLinecap="round"
-                          />
-                        </svg>
-                        <div>
-                          <p className="text-xs text-[#777777]">
-                            Update terbaru
-                          </p>
-                          <p className="mt-0.5 whitespace-nowrap text-sm font-medium text-[#1f1e30]">
-                            {formatUpdateDate(project.updates[0]?.created_at)}
-                          </p>
-                        </div>
-                      </div>
-
+                    <div className="ml-auto flex items-center justify-end">
                       <span
                         className={`ml-auto shrink-0 text-[#777777] transition-transform ${
                           isExpanded ? "rotate-180" : ""
@@ -627,14 +595,25 @@ export default function UpdatesClient({
                                   </td>
 
                                   <td className="px-5 py-4 align-middle">
-                                    <p className="whitespace-nowrap text-sm font-medium text-[#1f1e30]">
-                                      {pengguna?.name ?? "-"}
-                                    </p>
-                                    {pengguna?.email && (
-                                      <p className="mt-1 text-xs text-[#777777]">
-                                        {pengguna.email}
-                                      </p>
-                                    )}
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                      <span className="text-sm font-medium leading-5 text-[#1f1e30]">
+                                        {pengguna?.name ?? "-"}
+                                      </span>
+                                      {pengguna?.role && (
+                                        <span
+                                          title={pengguna.role}
+                                          className={`inline-flex shrink-0 items-center justify-center rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                            pengguna.role === "Project Manager"
+                                              ? "bg-[#DCE8F2] text-[#1f1e30]"
+                                              : "bg-[#fce2d3] text-[#1f1e30]"
+                                          }`}
+                                        >
+                                          {pengguna.role === "Project Manager"
+                                            ? "PM"
+                                            : pengguna.role}
+                                        </span>
+                                      )}
+                                    </div>
                                   </td>
 
                                   <td className="whitespace-nowrap px-5 py-4">

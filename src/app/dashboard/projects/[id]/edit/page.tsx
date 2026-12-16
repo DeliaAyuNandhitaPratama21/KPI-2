@@ -30,13 +30,13 @@ type Project = {
   project_type: string | null;
   description: string | null;
   pic_id: string | null;
-  pic: string | null;
   start_date: string | null;
   deadline: string | null;
   status_id: string | number | null;
   progress: number;
   public_token: string | null;
   public_visibility: boolean;
+  status_manual: boolean;
 };
 
 const TEXT = {
@@ -127,8 +127,6 @@ export default function EditProjectPage() {
   const projectId = String(params.id);
 
   const [userRole, setUserRole] = useState("");
-  const [currentUserId, setCurrentUserId] = useState("");
-
   const [clients, setClients] = useState<Client[]>([]);
   const [projectManagers, setProjectManagers] = useState<User[]>([]);
   const [staffUsers, setStaffUsers] = useState<User[]>([]);
@@ -143,6 +141,7 @@ export default function EditProjectPage() {
   const [startDate, setStartDate] = useState("");
   const [deadline, setDeadline] = useState("");
   const [statusId, setStatusId] = useState("");
+  const [statusManual, setStatusManual] = useState(false);
 
   const [publicToken, setPublicToken] = useState("");
   const [publicVisibility, setPublicVisibility] = useState(true);
@@ -156,13 +155,60 @@ export default function EditProjectPage() {
     startDate: string;
     deadline: string;
     statusId: string;
+    statusManual: boolean;
     publicVisibility: boolean;
   } | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
+  const [showRegenerateConfirm, setShowRegenerateConfirm] = useState(false);
   const [error, setError] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
+  const [pendingSuccessMessage, setPendingSuccessMessage] = useState("");
+
+  // Scroll ke atas terlebih dahulu, lalu tampilkan notifikasi sukses.
+  useEffect(() => {
+    if (!pendingSuccessMessage) return;
+
+    let fallbackTimeout: number | undefined;
+
+    const showNotification = () => {
+      if (fallbackTimeout) clearTimeout(fallbackTimeout);
+      window.removeEventListener("scrollend", showNotification);
+      setSuccessMessage(pendingSuccessMessage);
+      setPendingSuccessMessage("");
+    };
+
+    // Jika sudah berada di paling atas, tampilkan notifikasi langsung.
+    if (window.scrollY <= 0) {
+      showNotification();
+      return;
+    }
+
+    // Tampilkan notifikasi setelah proses scroll ke atas selesai.
+    window.addEventListener("scrollend", showNotification, { once: true });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+
+    // Fallback untuk browser yang belum mendukung event scrollend.
+    fallbackTimeout = window.setTimeout(showNotification, 3000);
+
+    return () => {
+      if (fallbackTimeout) clearTimeout(fallbackTimeout);
+      window.removeEventListener("scrollend", showNotification);
+    };
+  }, [pendingSuccessMessage]);
+
+  // Hilangkan notifikasi sukses otomatis setelah 3 detik.
+  useEffect(() => {
+    if (!successMessage) return;
+
+    const timeout = window.setTimeout(() => {
+      setSuccessMessage("");
+    }, 3000);
+
+    return () => window.clearTimeout(timeout);
+  }, [successMessage]);
 
   // LOAD PROJECT DATA
   useEffect(() => {
@@ -216,7 +262,7 @@ export default function EditProjectPage() {
           supabase
             .from("projects")
             .select(
-              "client_id, project_name, project_type, description, pic_id, pic, start_date, deadline, status_id, progress, public_token, public_visibility",
+              "client_id, project_name, project_type, description, pic_id, pic, start_date, deadline, status_id, status_manual, progress, public_token, public_visibility",
             )
             .eq("id", projectId)
             .single(),
@@ -231,13 +277,13 @@ export default function EditProjectPage() {
             .from("users")
             .select("id, name, role")
             .eq("role", "Project Manager")
-            .order("name"),
+            .order("created_at", { ascending: true }),
 
           supabase
             .from("users")
             .select("id, name, role")
             .eq("role", "Staff")
-            .order("name"),
+            .order("created_at", { ascending: true }),
 
           supabase
             .from("project_statuses")
@@ -246,8 +292,9 @@ export default function EditProjectPage() {
 
           supabase
             .from("project_members")
-            .select("user_id")
-            .eq("project_id", projectId),
+            .select("user_id, created_at")
+            .eq("project_id", projectId)
+            .order("created_at", { ascending: true }),
         ]);
 
         if (cancelled) return;
@@ -268,7 +315,6 @@ export default function EditProjectPage() {
         }
 
         setUserRole(role);
-        setCurrentUserId(user.id);
 
         setClients(clientsResult.data || []);
         setProjectManagers(managersResult.data || []);
@@ -280,6 +326,7 @@ export default function EditProjectPage() {
         setProjectType(project.project_type || "");
         setDescription(project.description || "");
         setPicId(project.pic_id || "");
+        // Urutan anggota mengikuti waktu pertama kali ditambahkan ke proyek.
         const loadedStaffIds = (membersResult.data || []).map(
           (member) => member.user_id,
         );
@@ -288,6 +335,7 @@ export default function EditProjectPage() {
         setStartDate(project.start_date || "");
         setDeadline(project.deadline || "");
         setStatusId(project.status_id == null ? "" : String(project.status_id));
+        setStatusManual(project.status_manual ?? false);
         setPublicToken(project.public_token || "");
         setPublicVisibility(project.public_visibility ?? true);
         setInitialValues({
@@ -296,10 +344,11 @@ export default function EditProjectPage() {
           projectType: project.project_type || "",
           description: project.description || "",
           picId: project.pic_id || "",
-          selectedStaffIds: [...loadedStaffIds].sort(),
+          selectedStaffIds: [...loadedStaffIds],
           startDate: project.start_date || "",
           deadline: project.deadline || "",
           statusId: project.status_id == null ? "" : String(project.status_id),
+          statusManual: project.status_manual ?? false,
           publicVisibility: project.public_visibility ?? true,
         });
       } catch (err) {
@@ -325,6 +374,15 @@ export default function EditProjectPage() {
     };
   }, [projectId, router, supabase]);
 
+  // Anggota yang sudah tergabung ditampilkan sesuai urutan penambahannya.
+  // Staff yang baru dipilih akan berada di posisi paling bawah.
+  const orderedStaffUsers = [
+    ...selectedStaffIds
+      .map((id) => staffUsers.find((staff) => staff.id === id))
+      .filter((staff): staff is User => Boolean(staff)),
+    ...staffUsers.filter((staff) => !selectedStaffIds.includes(staff.id)),
+  ];
+
   const hasChanges =
     initialValues !== null &&
     (clientId !== initialValues.clientId ||
@@ -332,9 +390,8 @@ export default function EditProjectPage() {
       projectType !== initialValues.projectType ||
       description !== initialValues.description ||
       (userRole === "Admin" && picId !== initialValues.picId) ||
-      (userRole === "Project Manager" &&
-        JSON.stringify([...selectedStaffIds].sort()) !==
-          JSON.stringify(initialValues.selectedStaffIds)) ||
+      JSON.stringify([...selectedStaffIds].sort()) !==
+        JSON.stringify(initialValues.selectedStaffIds) ||
       startDate !== initialValues.startDate ||
       deadline !== initialValues.deadline ||
       statusId !== initialValues.statusId ||
@@ -344,7 +401,7 @@ export default function EditProjectPage() {
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    if (saving) return;
+    if (loading || saving) return;
 
     setSaving(true);
     setError("");
@@ -362,22 +419,7 @@ export default function EditProjectPage() {
         throw new Error("Tenggat waktu tidak boleh sebelum tanggal mulai.");
       }
 
-      // PM mempertahankan dirinya sebagai penanggung jawab proyek.
-      const finalPicId = userRole === "Project Manager" ? currentUserId : picId;
-
-      if (!finalPicId) {
-        throw new Error("Silakan pilih Project Manager.");
-      }
-
       if (
-        userRole === "Admin" &&
-        !projectManagers.some((manager) => manager.id === finalPicId)
-      ) {
-        throw new Error("Project Manager yang dipilih tidak valid.");
-      }
-
-      if (
-        userRole === "Project Manager" &&
         selectedStaffIds.some(
           (id) => !staffUsers.some((staff) => staff.id === id),
         )
@@ -385,65 +427,107 @@ export default function EditProjectPage() {
         throw new Error("Staff yang dipilih tidak valid.");
       }
 
-      const { data, error: updateError } = await supabase
-        .from("projects")
-        .update({
-          client_id: clientId,
-          project_name: projectName.trim(),
-          project_type: projectType || null,
-          description: description.trim() || null,
+      // Admin dapat mengubah data proyek. PM hanya mengelola anggota Staff
+      // pada proyek yang menjadi tanggung jawabnya.
+      if (userRole === "Admin") {
+        if (!picId) {
+          throw new Error("Silakan pilih Project Manager.");
+        }
 
-          // PM penanggung jawab proyek
-          pic_id: finalPicId,
+        if (!projectManagers.some((manager) => manager.id === picId)) {
+          throw new Error("Project Manager yang dipilih tidak valid.");
+        }
 
-          // Staff PIC hanya dikelola oleh PM; Admin mempertahankan nilai yang ada.
-          ...(userRole === "Project Manager"
-            ? { pic: selectedStaffIds[0] || null }
-            : {}),
+        if (!clientId) throw new Error("Silakan pilih klien.");
+        if (!projectName.trim()) throw new Error("Nama proyek wajib diisi.");
+        if (!statusId) throw new Error("Silakan pilih status proyek.");
 
-          start_date: startDate || null,
-          deadline: deadline || null,
-          status_id: Number(statusId),
-          public_visibility: publicVisibility,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", projectId)
-        .select("id")
-        .maybeSingle();
+        if (!statuses.some((status) => String(status.id) === statusId)) {
+          throw new Error("Status proyek tidak valid.");
+        }
 
-      if (updateError) throw new Error(updateError.message);
+        if (startDate && deadline && deadline < startDate) {
+          throw new Error("Tenggat waktu tidak boleh sebelum tanggal mulai.");
+        }
 
-      if (!data) {
-        throw new Error(
-          "Proyek tidak ditemukan atau Anda tidak memiliki izin untuk mengubahnya.",
-        );
-      }
+        const { data, error: updateError } = await supabase
+          .from("projects")
+          .update({
+            client_id: clientId,
+            project_name: projectName.trim(),
+            project_type: projectType || null,
+            description: description.trim() || null,
+            pic_id: picId,
+            // Penugasan Staff proyek sekarang sepenuhnya menggunakan project_members.
+            pic: null,
+            start_date: startDate || null,
+            deadline: deadline || null,
+            status_id: Number(statusId),
+            // Status selain Berjalan dipertahankan secara manual.
+            // Memilih Berjalan mengaktifkan kembali otomatisasi berdasarkan task.
+            status_manual:
+              statusId !== initialValues?.statusId
+                ? statusId !== "2"
+                : statusManual,
+            public_visibility: publicVisibility,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", projectId)
+          .select("id")
+          .maybeSingle();
 
-      // Perbarui daftar proyek setelah data utama berhasil disimpan.
-      void queryClient.invalidateQueries({ queryKey: ["projects"] });
+        if (updateError) throw new Error(updateError.message);
 
-      if (userRole === "Project Manager") {
-        const { error: deleteMembersError } = await supabase
-          .from("project_members")
-          .delete()
-          .eq("project_id", projectId);
-
-        if (deleteMembersError) throw new Error(deleteMembersError.message);
-
-        if (selectedStaffIds.length > 0) {
-          const members = selectedStaffIds.map((staffId) => ({
-            project_id: projectId,
-            user_id: staffId,
-          }));
-
-          const { error: insertMembersError } = await supabase
-            .from("project_members")
-            .insert(members);
-
-          if (insertMembersError) throw new Error(insertMembersError.message);
+        if (!data) {
+          throw new Error(
+            "Proyek tidak ditemukan atau Anda tidak memiliki izin untuk mengubahnya.",
+          );
         }
       }
 
+      // Sinkronkan keanggotaan untuk Admin maupun PM.
+      // Tambahkan anggota baru terlebih dahulu agar anggota lama tidak hilang
+      // jika proses penambahan gagal.
+      const previousStaffIds = initialValues?.selectedStaffIds ?? [];
+      const staffIdsToAdd = selectedStaffIds.filter(
+        (id) => !previousStaffIds.includes(id),
+      );
+      const staffIdsToRemove = previousStaffIds.filter(
+        (id) => !selectedStaffIds.includes(id),
+      );
+
+      if (staffIdsToAdd.length > 0) {
+        const { error: insertMembersError } = await supabase
+          .from("project_members")
+          .insert(
+            staffIdsToAdd.map((staffId) => ({
+              project_id: projectId,
+              user_id: staffId,
+            })),
+          );
+
+        if (insertMembersError) {
+          throw new Error(
+            `Gagal menambahkan anggota Staff: ${insertMembersError.message}`,
+          );
+        }
+      }
+
+      if (staffIdsToRemove.length > 0) {
+        const { error: deleteMembersError } = await supabase
+          .from("project_members")
+          .delete()
+          .eq("project_id", projectId)
+          .in("user_id", staffIdsToRemove);
+
+        if (deleteMembersError) {
+          throw new Error(
+            `Gagal menghapus anggota Staff: ${deleteMembersError.message}`,
+          );
+        }
+      }
+
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
       router.push("/dashboard/projects?updated=1");
     } catch (err) {
       setError(
@@ -456,14 +540,15 @@ export default function EditProjectPage() {
   }
 
   // REGENERATE PUBLIC TOKEN
-  async function handleRegenerateToken() {
+  function openRegenerateConfirm() {
     if (regenerating || saving) return;
 
-    const confirmed = window.confirm(
-      "Buat ulang token publik?\n\nLink publik lama akan langsung tidak berlaku.",
-    );
+    setError("");
+    setShowRegenerateConfirm(true);
+  }
 
-    if (!confirmed) return;
+  async function handleRegenerateToken() {
+    if (regenerating || saving) return;
 
     setRegenerating(true);
     setError("");
@@ -511,7 +596,8 @@ export default function EditProjectPage() {
         console.error("Gagal mencatat aktivitas pembuatan token:", logError);
       }
 
-      window.alert("Token publik berhasil dibuat ulang.");
+      setShowRegenerateConfirm(false);
+      setPendingSuccessMessage("Token publik berhasil dibuat ulang.");
     } catch (err) {
       setError(
         err instanceof Error
@@ -537,15 +623,16 @@ export default function EditProjectPage() {
     const link = getPublicLink();
 
     if (!link) {
-      window.alert("Token publik belum tersedia.");
+      setError("Token publik belum tersedia.");
       return;
     }
 
     try {
       await navigator.clipboard.writeText(link);
-      window.alert("Tautan publik berhasil disalin.");
+      setError("");
+      setPendingSuccessMessage("Tautan publik berhasil disalin.");
     } catch {
-      window.alert("Gagal menyalin tautan publik.");
+      setError("Gagal menyalin tautan publik.");
     }
   }
 
@@ -560,20 +647,18 @@ export default function EditProjectPage() {
     window.open(link, "_blank", "noopener,noreferrer");
   }
 
-  if (loading) {
-    return (
-      <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
-        <BackLink />
-        <div className="max-w-4xl rounded-2xl border border-[#EEEEEE] bg-white p-6 shadow-[0_2px_10px_rgba(31,30,48,0.04)]">
-          <p className="text-sm text-[#777777]">Memuat data proyek...</p>
-        </div>
-      </main>
-    );
-  }
-
   return (
     <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
       <BackLink />
+
+      {successMessage && (
+        <div
+          role="status"
+          className="mb-5 max-w-4xl rounded-xl border border-[#D9EAB5] bg-[#F1FFCC] px-4 py-3 text-sm font-medium text-[#1f1e30]"
+        >
+          <span>{successMessage}</span>
+        </div>
+      )}
 
       {error && (
         <div
@@ -596,7 +681,7 @@ export default function EditProjectPage() {
             value={clientId}
             onChange={(e) => setClientId(e.target.value)}
             required
-            disabled={saving || clients.length === 0}
+            disabled={loading || saving || userRole === "Project Manager" || clients.length === 0}
           >
             <option value="" disabled hidden>
               Pilih klien
@@ -629,7 +714,7 @@ export default function EditProjectPage() {
             placeholder="Masukkan nama proyek"
             className={TEXT.input}
             required
-            disabled={saving}
+            disabled={loading || saving || userRole === "Project Manager"}
           />
         </div>
 
@@ -642,7 +727,7 @@ export default function EditProjectPage() {
             id="projectType"
             value={projectType}
             onChange={(e) => setProjectType(e.target.value)}
-            disabled={saving}
+            disabled={loading || saving || userRole === "Project Manager"}
           >
             <option value="" disabled hidden>
               Pilih jenis proyek
@@ -677,7 +762,7 @@ export default function EditProjectPage() {
             rows={4}
             placeholder="Masukkan detail proyek yang akan dikerjakan"
             className={TEXT.textarea}
-            disabled={saving}
+            disabled={loading || saving || userRole === "Project Manager"}
           />
         </div>
 
@@ -692,7 +777,7 @@ export default function EditProjectPage() {
               value={picId}
               onChange={(e) => setPicId(e.target.value)}
               required
-              disabled={saving}
+              disabled={loading || saving}
             >
               <option value="" disabled hidden>
                 Pilih Project Manager
@@ -710,8 +795,8 @@ export default function EditProjectPage() {
           </div>
         )}
 
-        {/* ANGGOTA STAFF - hanya untuk PM, mengikuti form Tambah Proyek */}
-        {userRole === "Project Manager" && (
+        {/* ANGGOTA STAFF - dikelola Admin dan PM */}
+        {["Admin", "Project Manager"].includes(userRole) && (
           <div className={fieldClass}>
             <label className={TEXT.label}>Anggota Staff</label>
             <div className="rounded-xl border border-[#EEEEEE] bg-white p-4">
@@ -721,7 +806,7 @@ export default function EditProjectPage() {
                 </p>
               ) : (
                 <div className="flex flex-col gap-3">
-                  {staffUsers.map((staff) => {
+                  {orderedStaffUsers.map((staff) => {
                     const checked = selectedStaffIds.includes(staff.id);
                     return (
                       <label
@@ -749,8 +834,8 @@ export default function EditProjectPage() {
               )}
             </div>
             <p className="text-xs leading-5 text-[#999999]">
-              Pilih Staff yang akan terlibat dalam proyek dan menerima tugas
-              dari PM.
+              Pilih Staff yang menjadi anggota proyek. Saat membuat tugas,
+              PM dapat memilih satu Staff dari daftar anggota ini.
             </p>
           </div>
         )}
@@ -780,7 +865,7 @@ export default function EditProjectPage() {
                   setDeadline("");
                 }
               }}
-              disabled={saving}
+              disabled={loading || saving || userRole === "Project Manager"}
               className={dateInputClass}
             />
           </div>
@@ -804,7 +889,7 @@ export default function EditProjectPage() {
                 }
               }}
               onChange={(e) => setDeadline(e.target.value)}
-              disabled={saving}
+              disabled={loading || saving || userRole === "Project Manager"}
               className={dateInputClass}
             />
           </div>
@@ -820,7 +905,7 @@ export default function EditProjectPage() {
             value={statusId}
             onChange={(e) => setStatusId(e.target.value)}
             required
-            disabled={saving || statuses.length === 0}
+            disabled={loading || saving || userRole === "Project Manager" || statuses.length === 0}
           >
             <option value="" disabled hidden>
               Pilih status proyek
@@ -855,7 +940,7 @@ export default function EditProjectPage() {
                 type="checkbox"
                 checked={publicVisibility}
                 onChange={(e) => setPublicVisibility(e.target.checked)}
-                disabled={saving}
+                disabled={loading || saving || userRole === "Project Manager"}
                 className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#B7FE1A] disabled:cursor-not-allowed"
               />
               <div>
@@ -909,8 +994,8 @@ export default function EditProjectPage() {
 
                   <button
                     type="button"
-                    onClick={handleRegenerateToken}
-                    disabled={regenerating || saving}
+                    onClick={openRegenerateConfirm}
+                    disabled={loading || regenerating || saving || userRole === "Project Manager"}
                     className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-red-500 bg-red-50 px-3 py-1.5 text-sm font-normal text-red-500 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {regenerating ? "Membuat Ulang..." : "Buat Ulang Token"}
@@ -955,8 +1040,8 @@ export default function EditProjectPage() {
                 </p>
                 <button
                   type="button"
-                  onClick={handleRegenerateToken}
-                  disabled={regenerating || saving}
+                  onClick={openRegenerateConfirm}
+                  disabled={loading || regenerating || saving || userRole === "Project Manager"}
                   className={`${TEXT.primaryButton} mt-4`}
                 >
                   {regenerating ? "Membuat Tautan..." : "Buat Tautan Publik"}
@@ -971,7 +1056,7 @@ export default function EditProjectPage() {
           <button
             type="button"
             onClick={() => router.push("/dashboard/projects")}
-            disabled={saving}
+            disabled={loading || saving}
             className={TEXT.secondaryButton}
           >
             Batal
@@ -979,6 +1064,7 @@ export default function EditProjectPage() {
           <button
             type="submit"
             disabled={
+              loading ||
               saving ||
               clients.length === 0 ||
               statuses.length === 0 ||
@@ -991,6 +1077,102 @@ export default function EditProjectPage() {
           </button>
         </div>
       </form>
+
+      {/* POPUP KONFIRMASI BUAT ULANG TOKEN */}
+      {showRegenerateConfirm && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 px-4 py-6 backdrop-blur-[2px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !regenerating) {
+              setShowRegenerateConfirm(false);
+              setError("");
+            }
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="regenerate-title"
+            aria-describedby="regenerate-description"
+            className="w-full max-w-sm rounded-2xl border border-[#EEEEEE] bg-white p-6 shadow-[0_20px_60px_rgba(0,0,0,0.18)]"
+          >
+            {/* IKON */}
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#fce2d3]">
+              <span
+                className="material-symbols-outlined"
+                aria-hidden="true"
+                style={{
+                  fontSize: "28px",
+                  fontWeight: 400,
+                  fontStyle: "normal",
+                  lineHeight: 1,
+                  letterSpacing: "normal",
+                  textTransform: "none",
+                  whiteSpace: "nowrap",
+                  wordWrap: "normal",
+                  direction: "ltr",
+                  fontFeatureSettings: '"liga"',
+                  WebkitFontSmoothing: "antialiased",
+                }}
+              >
+                key
+              </span>
+            </div>
+
+            {/* JUDUL DAN DESKRIPSI */}
+            <div className="mt-5 text-center">
+              <h2
+                id="regenerate-title"
+                className="text-lg font-semibold text-[#1f1e30]"
+              >
+                Buat Ulang Token Publik?
+              </h2>
+
+              <p
+                id="regenerate-description"
+                className="mx-auto mt-2 max-w-[300px] text-center text-sm leading-6 text-[#777777] [text-wrap:balance]"
+              >
+                Token publik lama akan langsung tidak berlaku. Klien harus
+                menggunakan tautan baru untuk mengakses halaman pemantauan
+                proyek.
+              </p>
+
+              {error && (
+                <p
+                  role="alert"
+                  className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-left text-xs text-red-600"
+                >
+                  {error}
+                </p>
+              )}
+            </div>
+
+            {/* TOMBOL */}
+            <div className="mt-7 flex flex-col-reverse gap-3 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRegenerateConfirm(false);
+                  setError("");
+                }}
+                disabled={regenerating}
+                className="inline-flex h-11 flex-1 cursor-pointer items-center justify-center rounded-xl bg-[#1f1e30] px-4 text-sm font-[500] [font-family:inherit] text-white transition-colors hover:bg-[#333247] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Batal
+              </button>
+
+              <button
+                type="button"
+                onClick={handleRegenerateToken}
+                disabled={regenerating}
+                className="inline-flex h-11 flex-1 cursor-pointer items-center justify-center rounded-xl bg-[#B7FE1A] px-4 text-sm font-[600] [font-family:inherit] text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {regenerating ? "Membuat Ulang..." : "Buat Ulang"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

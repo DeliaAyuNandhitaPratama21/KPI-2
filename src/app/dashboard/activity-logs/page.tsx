@@ -1,4 +1,3 @@
-
 import { createClient } from "../../../lib/supabase/server";
 import { requireRole } from "../../auth/role-guard";
 
@@ -12,10 +11,7 @@ type ActivityLog = {
     | { name: string; email: string }
     | { name: string; email: string }[]
     | null;
-  projects:
-    | { project_name: string }
-    | { project_name: string }[]
-    | null;
+  projects: { project_name: string } | { project_name: string }[] | null;
 };
 
 /**
@@ -35,6 +31,19 @@ function translateAction(action: string | null): string {
     CREATE_TASK: "Tambah tugas",
     UPDATE_TASK: "Edit tugas",
     DELETE_TASK: "Hapus tugas",
+    UPDATE_TASK_VISIBILITY: "Ubah visibilitas tugas",
+    UPDATE_TASK_CLIENT_VISIBILITY: "Ubah visibilitas tugas",
+
+    CREATE_TASK_REPORT: "Tambah laporan tugas",
+    UPDATE_TASK_REPORT: "Edit laporan tugas",
+    DELETE_TASK_REPORT: "Hapus laporan tugas",
+
+    CREATE_TASK_REPORT_REVIEW: "Tambah tinjauan laporan tugas",
+    UPDATE_TASK_REPORT_REVIEW: "Edit tinjauan laporan tugas",
+    DELETE_TASK_REPORT_REVIEW: "Hapus tinjauan laporan tugas",
+    CREATE_REPORT_REVIEW: "Tambah tinjauan laporan tugas",
+    UPDATE_REPORT_REVIEW: "Edit tinjauan laporan tugas",
+    DELETE_REPORT_REVIEW: "Hapus tinjauan laporan tugas",
 
     CREATE_CLIENT: "Tambah klien",
     UPDATE_CLIENT: "Edit klien",
@@ -48,12 +57,9 @@ function translateAction(action: string | null): string {
     DELETE_USER: "Hapus pengguna",
     UPDATE_USER_ROLE: "Edit peran pengguna",
 
-    CREATE_MILESTONE: "Tambah tahapan proyek",
-    UPDATE_MILESTONE: "Edit tahapan proyek",
-    DELETE_MILESTONE: "Hapus tahapan proyek",
-
     CREATE_PROJECT_UPDATE: "Tambah pembaruan proyek",
     UPDATE_PROJECT_UPDATE: "Edit pembaruan proyek",
+    UPDATE_PROJECT_UPDATE_VISIBILITY: "Ubah visibilitas pembaruan proyek",
     DELETE_PROJECT_UPDATE: "Hapus pembaruan proyek",
 
     CREATE_FILE: "Unggah berkas",
@@ -65,8 +71,7 @@ function translateAction(action: string | null): string {
     LOGIN: "Masuk ke sistem",
     LOGOUT: "Keluar dari sistem",
 
-    GENERATE_PROJECT_TOKEN: "Buat tautan proyek",
-    UPDATE_PROJECT_TOKEN: "Edit tautan proyek",
+    UPDATE_PROJECT_TOKEN: "Buat ulang tautan proyek",
   };
 
   const normalized = action.trim().toUpperCase().replace(/\s+/g, "_");
@@ -220,17 +225,13 @@ export default async function ActivityLogsPage() {
 
   // =====================================
   // PROJECT MANAGER:
-  // 1. LOG MILIK PM SENDIRI
-  // 2. LOG DENGAN PROJECT_MANAGER_ID
-  //    YANG SESUAI DENGAN ID PM
+  // HANYA MELIHAT AKTIVITAS PROYEK TANGGUNG JAWABNYA
   // =====================================
   if (profile.role === "Project Manager") {
     const result = await supabase
       .from("activity_logs")
       .select(activitySelect)
-      .or(
-        `user_id.eq.${profile.id},project_manager_id.eq.${profile.id}`,
-      )
+      .eq("project_manager_id", profile.id)
       .order("created_at", { ascending: false });
 
     logs = (result.data ?? []) as ActivityLog[];
@@ -251,7 +252,8 @@ export default async function ActivityLogsPage() {
             Gagal memuat riwayat aktivitas
           </h2>
           <p className="mt-2 text-sm text-[#777777]">
-            Terjadi kesalahan saat mengambil data aktivitas. Silakan muat ulang halaman.
+            Terjadi kesalahan saat mengambil data aktivitas. Silakan muat ulang
+            halaman.
           </p>
         </div>
       </main>
@@ -292,19 +294,12 @@ export default async function ActivityLogsPage() {
               const user = getUser(log.users);
               const project = getProject(log.projects);
 
-              const initial = (
-                user?.name?.trim() ||
-                user?.email?.trim() ||
-                "?"
-              )
+              const initial = (user?.name?.trim() || user?.email?.trim() || "?")
                 .charAt(0)
                 .toUpperCase();
 
               return (
-                <article
-                  key={log.id}
-                  className="px-6 py-5 sm:px-8 sm:py-6"
-                >
+                <article key={log.id} className="px-6 py-5 sm:px-8 sm:py-6">
                   <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between lg:gap-6">
                     <div className="flex min-w-0 gap-4">
                       {/* Avatar Pengguna */}
@@ -352,9 +347,7 @@ export default async function ActivityLogsPage() {
 
                     {/* Waktu Aktivitas */}
                     <div className="shrink-0 pl-14 lg:min-w-[220px] lg:pl-0 lg:text-right">
-                      <p className="text-xs text-[#999999]">
-                        Waktu aktivitas
-                      </p>
+                      <p className="text-xs text-[#999999]">Waktu aktivitas</p>
                       <p className="mt-1 whitespace-nowrap text-sm text-[#555563]">
                         {formatDate(log.created_at)}
                       </p>

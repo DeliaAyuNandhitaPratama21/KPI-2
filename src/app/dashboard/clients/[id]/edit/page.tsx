@@ -179,7 +179,7 @@ export default function EditClientPage() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (saving) return;
+    if (saving || loading) return;
 
     if (!companyName.trim()) {
       setErrorMessage("Nama klien wajib diisi.");
@@ -264,15 +264,7 @@ export default function EditClientPage() {
     }
   }
 
-  if (loading) {
-    return (
-      <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
-        <p className="text-sm text-[#777777]">Memuat data klien...</p>
-      </main>
-    );
-  }
-
-  if (!client) {
+  if (!client && !loading) {
     return (
       <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
         <BackLink isArchived={false} />
@@ -311,7 +303,7 @@ export default function EditClientPage() {
             onChange={(event) => setCompanyName(event.target.value)}
             className={TEXT.input}
             placeholder="Masukkan nama klien"
-            disabled={saving}
+            disabled={saving || loading}
             maxLength={200}
             required
           />
@@ -328,7 +320,7 @@ export default function EditClientPage() {
             onChange={(event) => setContactPerson(event.target.value)}
             className={TEXT.input}
             placeholder="Masukkan nama kontak"
-            disabled={saving}
+            disabled={saving || loading}
             maxLength={200}
           />
         </div>
@@ -344,7 +336,7 @@ export default function EditClientPage() {
             onChange={(event) => setWhatsapp(event.target.value)}
             className={TEXT.input}
             placeholder="Masukkan nomor WhatsApp"
-            disabled={saving}
+            disabled={saving || loading}
             maxLength={30}
           />
         </div>
@@ -360,7 +352,7 @@ export default function EditClientPage() {
             onChange={(event) => setEmail(event.target.value)}
             className={TEXT.input}
             placeholder="Masukkan email"
-            disabled={saving}
+            disabled={saving || loading}
             maxLength={254}
           />
         </div>
@@ -376,7 +368,7 @@ export default function EditClientPage() {
             rows={2}
             placeholder="Masukkan alamat perusahaan"
             className={TEXT.textarea}
-            disabled={saving}
+            disabled={saving || loading}
             maxLength={2000}
           />
         </div>
@@ -392,7 +384,7 @@ export default function EditClientPage() {
             rows={3}
             placeholder="Tambahkan catatan jika diperlukan"
             className={TEXT.textarea}
-            disabled={saving}
+            disabled={saving || loading}
             maxLength={5000}
           />
         </div>
@@ -402,7 +394,7 @@ export default function EditClientPage() {
           <button
             type="button"
             onClick={() => router.push(backUrl)}
-            disabled={saving}
+            disabled={saving || loading}
             className={TEXT.secondaryButton}
           >
             Batal

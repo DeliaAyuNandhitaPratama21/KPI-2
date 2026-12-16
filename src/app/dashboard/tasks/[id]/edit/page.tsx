@@ -14,6 +14,7 @@ import { createActivityLog } from "../../../../../lib/activity-log";
 type Project = {
   id: string;
   project_name: string;
+  pic_id: string | null;
 };
 
 type Milestone = {
@@ -43,26 +44,26 @@ type Task = {
 
 const TEXT = {
   label: "block text-sm font-medium text-[#1f1e30]",
-
   input:
     "h-[54px] w-full rounded-xl border border-[#EEEEEE] bg-white px-4 text-sm text-[#1f1e30] outline-none transition-colors placeholder:text-[#999999] focus:border-[#1f1e30] disabled:cursor-not-allowed disabled:bg-[#f7f7f5] disabled:opacity-60",
-
   textarea:
     "min-h-[120px] w-full resize-y rounded-xl border border-[#EEEEEE] bg-white px-4 py-3 text-sm leading-6 text-[#1f1e30] outline-none transition-colors placeholder:text-[#999999] focus:border-[#1f1e30] disabled:cursor-not-allowed disabled:bg-[#f7f7f5] disabled:opacity-60",
-
   primaryButton:
     "inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#B7FE1A] px-4 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]",
-
   secondaryButton:
     "inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#1f1e30] px-4 text-sm font-normal text-white transition-colors hover:bg-[#333247] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]",
 };
 
 const fieldClass = "flex flex-col gap-2";
 
+function isAllowedStaffStatusTransition(from: string, to: string) {
+  return (from === "Pending" && to === "In Progress") ||
+    (from === "In Progress" && ["Ditunda", "Completed"].includes(to)) ||
+    (from === "Ditunda" && ["In Progress", "Completed"].includes(to));
+}
 const formClass =
   "flex max-w-5xl flex-col gap-6 rounded-2xl border border-[#EEEEEE] bg-white p-5 shadow-[0_2px_10px_rgba(31,30,48,0.04)] sm:p-8";
 
-// TOMBOL KEMBALI
 function BackLink() {
   return (
     <div className="mb-8 mt-2">
@@ -89,7 +90,6 @@ function BackLink() {
   );
 }
 
-// IKON PANAH DROPDOWN
 function SelectArrow() {
   return (
     <svg
@@ -107,7 +107,6 @@ function SelectArrow() {
   );
 }
 
-// DROPDOWN CUSTOM
 function CustomSelect({
   children,
   className = "",
@@ -121,7 +120,6 @@ function CustomSelect({
       >
         {children}
       </select>
-
       <SelectArrow />
     </div>
   );
@@ -131,7 +129,6 @@ export default function EditTaskPage() {
   const router = useRouter();
   const params = useParams();
   const taskId = String(params.id);
-
   const [supabase] = useState(() => createClient());
 
   const [projects, setProjects] = useState<Project[]>([]);
@@ -155,21 +152,19 @@ export default function EditTaskPage() {
     description: string;
     assignedTo: string;
     priority: string;
-    status: string;
     deadline: string;
     clientVisible: boolean;
+    status: string;
   } | null>(null);
 
-  const [isStaff, setIsStaff] = useState(false);
   const [userRole, setUserRole] = useState("");
   const [currentUserId, setCurrentUserId] = useState("");
-
   const [loading, setLoading] = useState(true);
   const [loadingMilestones, setLoadingMilestones] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  // MEMUAT DATA TUGAS, PROYEK, PENGGUNA, DAN HAK AKSES
+  // Memuat data tugas dan memvalidasi hak akses Admin/Project Manager.
   useEffect(() => {
     let cancelled = false;
 
@@ -203,34 +198,18 @@ export default function EditTaskPage() {
           return;
         }
 
-        const allowedRoles = ["Admin", "Project Manager", "Staff"];
-
-        if (!allowedRoles.includes(profile.role)) {
-          router.push("/dashboard");
+        if (!["Admin", "Project Manager", "Staff"].includes(profile.role)) {
+          router.replace("/dashboard/tasks");
           return;
         }
 
-        const staffMode = profile.role === "Staff";
-
-        setIsStaff(staffMode);
         setUserRole(profile.role);
         setCurrentUserId(user.id);
 
         const { data: taskData, error: taskError } = await supabase
           .from("tasks")
           .select(
-            `
-            id,
-            project_id,
-            milestone_id,
-            title,
-            description,
-            assigned_to,
-            priority,
-            status,
-            deadline,
-            client_visible
-          `,
+            "id, project_id, milestone_id, title, description, assigned_to, priority, status, deadline, client_visible",
           )
           .eq("id", taskId)
           .single();
@@ -248,100 +227,83 @@ export default function EditTaskPage() {
 
         const task = taskData as Task;
 
-        // Staff hanya boleh membuka task yang ditugaskan kepadanya.
-        if (staffMode && task.assigned_to !== user.id) {
+        // Staff hanya dapat mengubah status tugas yang ditugaskan langsung kepadanya.
+        if (profile.role === "Staff") {
+          if (task.assigned_to !== user.id) {
+            setError("Kamu tidak memiliki akses untuk mengubah tugas ini.");
+            return;
+          }
+
+          setTitle(task.title || "");
+          setStatus(task.status || "Pending");
+          setInitialValues({
+            projectId: task.project_id,
+            milestoneId: task.milestone_id || "",
+            title: task.title || "",
+            description: task.description || "",
+            assignedTo: task.assigned_to || "",
+            priority: task.priority || "Medium",
+            deadline: task.deadline || "",
+            clientVisible: Boolean(task.client_visible),
+            status: task.status || "Pending",
+          });
+          return;
+        }
+
+        let projectsQuery = supabase
+          .from("projects")
+          .select("id, project_name, pic_id")
+          .eq("is_archived", false);
+
+        if (profile.role === "Project Manager") {
+          projectsQuery = projectsQuery.eq("pic_id", user.id);
+        }
+
+        const [projectsResult, usersResult] = await Promise.all([
+          projectsQuery.order("created_at", { ascending: false }),
+          supabase
+            .from("users")
+            .select("id, name, role")
+            .in("role", ["Project Manager", "Staff"])
+            .order("name", { ascending: true }),
+        ]);
+
+        if (cancelled) return;
+
+        if (projectsResult.error) {
+          setError(`Data proyek gagal dimuat: ${projectsResult.error.message}`);
+          return;
+        }
+
+        if (usersResult.error) {
+          setError(`Data pengguna gagal dimuat: ${usersResult.error.message}`);
+          return;
+        }
+
+        const availableProjects = (projectsResult.data || []) as Project[];
+        const currentProject = availableProjects.find(
+          (project) => String(project.id) === String(task.project_id),
+        );
+
+        if (!currentProject) {
           setError(
-            "Kamu hanya dapat mengubah status tugas yang ditugaskan kepadamu.",
+            "Kamu tidak memiliki akses untuk mengubah tugas pada proyek ini.",
           );
           return;
         }
 
-        // PM hanya boleh mengubah tugas pada proyek yang menjadi tanggung jawabnya.
-        if (profile.role === "Project Manager") {
-          const { data: ownedProject, error: ownershipError } = await supabase
-            .from("projects")
-            .select("id")
-            .eq("id", task.project_id)
-            .eq("pic_id", user.id)
-            .maybeSingle();
+        const availableUsers = (usersResult.data || []) as User[];
+        const filteredUsers =
+          profile.role === "Admin"
+            ? availableUsers.filter((item) => item.role === "Project Manager" || item.role === "Staff")
+            : availableUsers.filter(
+                (item) =>
+                  item.role === "Staff" ||
+                  (item.role === "Project Manager" && item.id === user.id),
+              );
 
-          if (cancelled) return;
-
-          if (ownershipError) {
-            setError(
-              `Validasi akses proyek gagal: ${ownershipError.message}`,
-            );
-            return;
-          }
-
-          if (!ownedProject) {
-            setError(
-              "Kamu hanya dapat mengubah tugas pada proyek yang menjadi tanggung jawabmu.",
-            );
-            return;
-          }
-        }
-
-        // Data proyek dan pengguna hanya diperlukan Admin/PM.
-        if (!staffMode) {
-          let projectsQuery = supabase
-            .from("projects")
-            .select("id, project_name")
-            .eq("is_archived", false);
-
-          // Daftar proyek PM dibatasi hanya pada proyek miliknya.
-          if (profile.role === "Project Manager") {
-            projectsQuery = projectsQuery.eq("pic_id", user.id);
-          }
-
-          const [projectsResult, usersResult] = await Promise.all([
-            projectsQuery.order("created_at", { ascending: false }),
-
-            supabase
-              .from("users")
-              .select("id, name, role")
-              .in("role", ["Admin", "Project Manager", "Staff"])
-              .order("name", { ascending: true }),
-          ]);
-
-          if (cancelled) return;
-
-          if (projectsResult.error) {
-            setError(
-              `Data proyek gagal dimuat: ${projectsResult.error.message}`,
-            );
-            return;
-          }
-
-          if (usersResult.error) {
-            setError(
-              `Data pengguna gagal dimuat: ${usersResult.error.message}`,
-            );
-            return;
-          }
-
-          const availableUsers = (usersResult.data || []) as User[];
-
-          // Admin: dapat memilih PM dan Staff.
-          // PM: hanya dapat memilih dirinya sendiri dan Staff.
-          const filteredUsers =
-            profile.role === "Admin"
-              ? availableUsers.filter(
-                  (availableUser) =>
-                    availableUser.role === "Project Manager" ||
-                    availableUser.role === "Staff",
-                )
-              : availableUsers.filter(
-                  (availableUser) =>
-                    availableUser.role === "Staff" ||
-                    (availableUser.role === "Project Manager" &&
-                      availableUser.id === user.id),
-                );
-
-          setProjects((projectsResult.data || []) as Project[]);
-          setUsers(filteredUsers);
-        }
-
+        setProjects(availableProjects);
+        setUsers(filteredUsers);
         setProjectId(task.project_id);
         setMilestoneId(task.milestone_id || "");
         setTitle(task.title || "");
@@ -350,7 +312,7 @@ export default function EditTaskPage() {
         setPriority(task.priority || "Medium");
         setStatus(task.status || "Pending");
         setDeadline(task.deadline || "");
-        setClientVisible(task.client_visible ?? false);
+        setClientVisible(Boolean(task.client_visible));
         setInitialValues({
           projectId: task.project_id,
           milestoneId: task.milestone_id || "",
@@ -358,13 +320,12 @@ export default function EditTaskPage() {
           description: task.description || "",
           assignedTo: task.assigned_to || "",
           priority: task.priority || "Medium",
-          status: task.status || "Pending",
           deadline: task.deadline || "",
-          clientVisible: task.client_visible ?? false,
+          clientVisible: Boolean(task.client_visible),
+          status: task.status || "Pending",
         });
       } catch (loadError) {
         console.error("Load task error:", loadError);
-
         if (!cancelled) {
           setError(
             loadError instanceof Error
@@ -373,176 +334,166 @@ export default function EditTaskPage() {
           );
         }
       } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+        if (!cancelled) setLoading(false);
       }
     }
 
     loadData();
-
     return () => {
       cancelled = true;
     };
   }, [taskId, router, supabase]);
 
-  // MEMUAT TAHAPAN BERDASARKAN PROYEK
-  // Staff tidak perlu memuat milestone karena tidak boleh mengubahnya.
+  // Memuat milestone sesuai proyek yang dipilih.
   useEffect(() => {
     let cancelled = false;
 
     async function loadMilestones() {
-      setMilestones([]);
-
-      if (isStaff || !projectId) {
+      if (!projectId) {
+        setMilestones([]);
         setLoadingMilestones(false);
         return;
       }
 
       setLoadingMilestones(true);
+      const { data, error: milestoneError } = await supabase
+        .from("milestones")
+        .select("id, project_id, name")
+        .eq("project_id", projectId)
+        .order("sort_order", { ascending: true });
 
-      try {
-        const { data, error } = await supabase
-          .from("milestones")
-          .select("id, project_id, name")
-          .eq("project_id", projectId)
-          .order("sort_order", { ascending: true });
+      if (cancelled) return;
 
-        if (cancelled) return;
-
-        if (error) {
-          setError(`Data tahapan proyek gagal dimuat: ${error.message}`);
-          setMilestones([]);
-          return;
-        }
-
+      if (milestoneError) {
+        setError(`Data tahapan proyek gagal dimuat: ${milestoneError.message}`);
+        setMilestones([]);
+      } else {
         setMilestones((data || []) as Milestone[]);
-      } catch (loadError) {
-        console.error("Load milestones error:", loadError);
-
-        if (!cancelled) {
-          setError(
-            loadError instanceof Error
-              ? `Terjadi kesalahan saat memuat tahapan: ${loadError.message}`
-              : "Terjadi kesalahan saat memuat tahapan proyek.",
-          );
-          setMilestones([]);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoadingMilestones(false);
-        }
       }
+      setLoadingMilestones(false);
     }
 
     loadMilestones();
-
     return () => {
       cancelled = true;
     };
-  }, [projectId, supabase, isStaff]);
+  }, [projectId, supabase]);
 
   const hasChanges = initialValues
-    ? isStaff
-      ? status !== initialValues.status
-      : projectId !== initialValues.projectId ||
-        milestoneId !== initialValues.milestoneId ||
-        title !== initialValues.title ||
-        description !== initialValues.description ||
-        assignedTo !== initialValues.assignedTo ||
-        priority !== initialValues.priority ||
-        status !== initialValues.status ||
-        deadline !== initialValues.deadline ||
-        clientVisible !== initialValues.clientVisible
+    ? projectId !== initialValues.projectId ||
+      milestoneId !== initialValues.milestoneId ||
+      title !== initialValues.title ||
+      description !== initialValues.description ||
+      assignedTo !== initialValues.assignedTo ||
+      priority !== initialValues.priority ||
+      deadline !== initialValues.deadline ||
+      clientVisible !== initialValues.clientVisible ||
+      (userRole === "Staff" && status !== initialValues.status)
     : false;
 
-  // GANTI PROYEK
   function handleProjectChange(newProjectId: string) {
     setProjectId(newProjectId);
     setMilestoneId("");
-    setMilestones([]);
     setError("");
   }
 
-  // UPDATE TUGAS
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-
-    if (saving) return;
-
+    if (saving || loading || !initialValues) return;
     setError("");
 
-    if (!isStaff) {
-      if (!projectId) {
-        setError("Silakan pilih proyek.");
-        return;
-      }
-
-      if (!title.trim()) {
-        setError("Nama tugas wajib diisi.");
-        return;
-      }
-
-      if (loadingMilestones) {
-        setError("Tunggu sampai data tahapan selesai dimuat.");
-        return;
-      }
-
-      if (
-        milestoneId &&
-        !milestones.some(
-          (milestone) =>
-            Number(milestone.id) === Number(milestoneId) &&
-            Number(milestone.project_id) === Number(projectId),
-        )
-      ) {
-        setError("Tahapan yang dipilih tidak sesuai dengan proyek.");
-        return;
-      }
-
-      // VALIDASI PENANGGUNG JAWAB
-      if (assignedTo) {
-        const selectedUser = users.find((user) => user.id === assignedTo);
-
-        const validAssignee =
-          selectedUser?.role === "Staff" ||
-          (userRole === "Admin" && selectedUser?.role === "Project Manager") ||
-          (userRole === "Project Manager" &&
-            selectedUser?.role === "Project Manager" &&
-            selectedUser?.id === currentUserId);
-
-        if (!validAssignee) {
-          setError("Penanggung jawab tidak sesuai dengan hak akses akun Anda.");
-          return;
-        }
-      }
+    if (!projectId) {
+      setError("Silakan pilih proyek.");
+      return;
+    }
+    if (!title.trim()) {
+      setError("Nama tugas wajib diisi.");
+      return;
+    }
+    if (loadingMilestones) {
+      setError("Tunggu sampai data tahapan selesai dimuat.");
+      return;
     }
 
-    if (isStaff && !currentUserId) {
-      setError("Identitas pengguna tidak ditemukan. Silakan login kembali.");
+    if (userRole === "Staff") {
+      const currentStatus = initialValues?.status || "Pending";
+
+      if (!isAllowedStaffStatusTransition(currentStatus, status)) {
+        setError("Perubahan status tugas tidak sesuai dengan alur yang diizinkan.");
+        return;
+      }
+    }
+    if (
+      milestoneId &&
+      !milestones.some(
+        (milestone) =>
+          String(milestone.id) === String(milestoneId) &&
+          String(milestone.project_id) === String(projectId),
+      )
+    ) {
+      setError("Tahapan yang dipilih tidak sesuai dengan proyek.");
       return;
+    }
+
+    if (assignedTo) {
+      const selectedUser = users.find((item) => item.id === assignedTo);
+      const validAssignee =
+        selectedUser?.role === "Staff" ||
+        (userRole === "Admin" && selectedUser?.role === "Project Manager") ||
+        (userRole === "Project Manager" &&
+          selectedUser?.role === "Project Manager" &&
+          selectedUser.id === currentUserId);
+
+      if (!validAssignee) {
+        setError("Penanggung jawab tidak sesuai dengan hak akses akun Anda.");
+        return;
+      }
     }
 
     setSaving(true);
 
     try {
-      // AMBIL DATA LAMA UNTUK ACTIVITY LOG
+      if (userRole === "Staff") {
+        const { data: updatedTask, error: statusError } = await supabase
+          .from("tasks")
+          .update({ status })
+          .eq("id", taskId)
+          .eq("assigned_to", currentUserId)
+          .select("id, project_id, title, status")
+          .single();
+
+        if (statusError || !updatedTask) {
+          setError(
+            statusError
+              ? `Status tugas gagal diperbarui: ${statusError.message}`
+              : "Tugas tidak ditemukan atau bukan tanggung jawabmu.",
+          );
+          return;
+        }
+
+        try {
+          const { error: logError } = await createActivityLog({
+            action: "UPDATE_TASK",
+            description: `Mengubah status tugas "${updatedTask.title}" menjadi ${updatedTask.status}`,
+            projectId: updatedTask.project_id,
+            metadata: {
+              task_id: updatedTask.id,
+              changed_field: "status",
+              new_status: updatedTask.status,
+            },
+          });
+          if (logError) console.error("Activity log error:", logError);
+        } catch (logError) {
+          console.error("Activity log exception:", logError);
+        }
+
+        window.location.assign("/dashboard/tasks?success=updated");
+        return;
+      }
+
       const { data: oldTask, error: oldTaskError } = await supabase
         .from("tasks")
-        .select(
-          `
-          id,
-          project_id,
-          milestone_id,
-          title,
-          description,
-          assigned_to,
-          priority,
-          status,
-          deadline,
-          client_visible
-        `,
-        )
+        .select("id, project_id, milestone_id, title, description, assigned_to, priority, deadline, client_visible")
         .eq("id", taskId)
         .single();
 
@@ -555,45 +506,22 @@ export default function EditTaskPage() {
         return;
       }
 
-      // Staff hanya mengirim kolom status.
-      const newTaskData = isStaff
-        ? { status }
-        : {
-            project_id: projectId,
-            milestone_id: milestoneId || null,
-            title: title.trim(),
-            description: description.trim() || null,
-            assigned_to: assignedTo || null,
-            priority,
-            status,
-            deadline: deadline || null,
-            client_visible: clientVisible,
-          };
+      const newTaskData = {
+        project_id: projectId,
+        milestone_id: milestoneId || null,
+        title: title.trim(),
+        description: description.trim() || null,
+        assigned_to: assignedTo || null,
+        priority,
+        deadline: deadline || null,
+        client_visible: clientVisible,
+      };
 
-      // SIMPAN PERUBAHAN TUGAS
-      let updateQuery = supabase
+      const { data: updatedTask, error: updateError } = await supabase
         .from("tasks")
         .update(newTaskData)
-        .eq("id", taskId);
-
-      // Pengaman tambahan: Staff hanya dapat memperbarui task miliknya.
-      if (isStaff) {
-        updateQuery = updateQuery.eq("assigned_to", currentUserId);
-      }
-
-      const { data: updatedTask, error: updateError } = await updateQuery
-        .select(
-          `
-          id,
-          project_id,
-          title,
-          assigned_to,
-          priority,
-          status,
-          deadline,
-          client_visible
-        `,
-        )
+        .eq("id", taskId)
+        .select("id, project_id, title, assigned_to, priority, deadline")
         .single();
 
       if (updateError) {
@@ -606,14 +534,10 @@ export default function EditTaskPage() {
         return;
       }
 
-      // ACTIVITY LOG
-      // Kegagalan log tidak membatalkan perubahan tugas.
       try {
         const { error: logError } = await createActivityLog({
           action: "UPDATE_TASK",
-          description: isStaff
-            ? `Memperbarui status tugas "${updatedTask.title}"`
-            : `Mengubah tugas "${updatedTask.title}"`,
+          description: `Mengubah tugas "${updatedTask.title}"`,
           projectId: updatedTask.project_id,
           metadata: {
             task_id: updatedTask.id,
@@ -624,17 +548,13 @@ export default function EditTaskPage() {
               description: oldTask.description,
               assigned_to: oldTask.assigned_to,
               priority: oldTask.priority,
-              status: oldTask.status,
               deadline: oldTask.deadline,
-              client_visible: oldTask.client_visible,
             },
             new_data: newTaskData,
           },
         });
 
-        if (logError) {
-          console.error("Activity log error:", logError);
-        }
+        if (logError) console.error("Activity log error:", logError);
       } catch (logError) {
         console.error("Activity log exception:", logError);
       }
@@ -644,7 +564,6 @@ export default function EditTaskPage() {
       );
     } catch (submitError) {
       console.error("Update task error:", submitError);
-
       setError(
         submitError instanceof Error
           ? `Terjadi kesalahan: ${submitError.message}`
@@ -655,15 +574,69 @@ export default function EditTaskPage() {
     }
   }
 
-  // LOADING STATE
-  if (loading) {
+  if (!loading && !initialValues) {
     return (
       <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
         <BackLink />
-
-        <div className={formClass}>
-          <p className="text-sm text-[#777777]">Memuat data tugas...</p>
+        <div
+          role="alert"
+          className="max-w-4xl rounded-xl border border-red-200 bg-[#fce2d3] px-4 py-3 text-sm text-red-700"
+        >
+          {error || "Data tugas tidak dapat dimuat."}
         </div>
+      </main>
+    );
+  }
+
+  if (userRole === "Staff") {
+    return (
+      <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
+        <BackLink />
+        {error && (
+          <div role="alert" className="mb-6 max-w-4xl rounded-xl border border-red-200 bg-[#fce2d3] px-4 py-3 text-sm text-red-700">
+            {error}
+          </div>
+        )}
+        <form onSubmit={handleSubmit} className={formClass}>
+          <div>
+            <h1 className="text-lg font-semibold text-[#1f1e30]">Perbarui Status Tugas</h1>
+            <p className="mt-1 text-sm text-[#777777]">
+              Perbarui status sesuai perkembangan pekerjaan yang sedang kamu kerjakan.
+            </p>
+          </div>
+          <div className={fieldClass}>
+            <label className={TEXT.label}>Nama Tugas</label>
+            <div className="rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] px-4 py-4 text-sm text-[#1f1e30]">
+              {title}
+            </div>
+          </div>
+          <div className={fieldClass}>
+            <label htmlFor="taskStatus" className={TEXT.label}>Status Tugas</label>
+            <CustomSelect
+              id="taskStatus"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+              disabled={loading || saving}
+              required
+            >
+              <option value="Pending">Pending</option>
+              <option value="In Progress">In Progress</option>
+              <option value="Ditunda">Ditunda</option>
+              <option value="Completed">Completed</option>
+            </CustomSelect>
+            <p className="text-xs leading-5 text-[#777777]">
+              Status milestone akan diperbarui otomatis berdasarkan status seluruh tugas di dalamnya.
+            </p>
+          </div>
+          <div className="flex flex-col-reverse gap-3 pt-5 sm:flex-row sm:justify-end">
+            <button type="button" onClick={() => router.push("/dashboard/tasks")} disabled={loading || saving} className={TEXT.secondaryButton}>
+              Batal
+            </button>
+            <button type="submit" disabled={loading || saving || !hasChanges} className={TEXT.primaryButton}>
+              {saving ? "Menyimpan..." : "Simpan Status"}
+            </button>
+          </div>
+        </form>
       </main>
     );
   }
@@ -682,257 +655,152 @@ export default function EditTaskPage() {
       )}
 
       <form onSubmit={handleSubmit} className={formClass}>
-        {!isStaff && (
-          <>
-            {/* PROYEK */}
-            <div className={fieldClass}>
-              <label htmlFor="project" className={TEXT.label}>
-                Proyek <span className="text-red-500">*</span>
-              </label>
-
-              <CustomSelect
-                id="project"
-                value={projectId}
-                onChange={(e) => handleProjectChange(e.target.value)}
-                required
-                disabled={saving}
-              >
-                <option value="" disabled hidden>
-                  Pilih proyek
-                </option>
-
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.project_name}
-                  </option>
-                ))}
-              </CustomSelect>
-            </div>
-
-            {/* TAHAPAN PROYEK */}
-            <div className={fieldClass}>
-              <label htmlFor="milestone" className={TEXT.label}>
-                Milestone
-              </label>
-
-              <CustomSelect
-                id="milestone"
-                value={milestoneId}
-                onChange={(e) => setMilestoneId(e.target.value)}
-                disabled={!projectId || loadingMilestones || saving}
-              >
-                <option
-                  value=""
-                  disabled
-                  hidden={Boolean(
-                    projectId && !loadingMilestones && milestones.length > 0,
-                  )}
-                >
-                  {!projectId
-                    ? "Pilih proyek terlebih dahulu"
-                    : loadingMilestones
-                      ? "Memuat milestone proyek..."
-                      : milestones.length === 0
-                        ? "Belum ada milestone proyek"
-                        : "Pilih milestone proyek"}
-                </option>
-
-                {milestones.map((milestone) => (
-                  <option key={milestone.id} value={milestone.id}>
-                    {milestone.name}
-                  </option>
-                ))}
-              </CustomSelect>
-
-              {projectId && !loadingMilestones && milestones.length === 0 && (
-                <p className="text-xs leading-5 text-[#777777]">
-                  Belum ada tahapan proyek untuk proyek ini.
-                </p>
-              )}
-            </div>
-
-            {/* NAMA TUGAS */}
-            <div className={fieldClass}>
-              <label htmlFor="title" className={TEXT.label}>
-                Nama Tugas <span className="text-red-500">*</span>
-              </label>
-
-              <input
-                id="title"
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Masukkan nama tugas"
-                className={TEXT.input}
-                required
-                disabled={saving}
-              />
-            </div>
-
-            {/* DESKRIPSI */}
-            <div className={fieldClass}>
-              <label htmlFor="description" className={TEXT.label}>
-                Deskripsi Tugas
-              </label>
-
-              <textarea
-                id="description"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={4}
-                placeholder="Jelaskan pekerjaan yang perlu dilakukan..."
-                className={TEXT.textarea}
-                disabled={saving}
-              />
-            </div>
-
-            {/* PENANGGUNG JAWAB */}
-            <div className={fieldClass}>
-              <label htmlFor="assignedTo" className={TEXT.label}>
-                Penanggung Jawab
-              </label>
-
-              <CustomSelect
-                id="assignedTo"
-                value={assignedTo}
-                onChange={(e) => setAssignedTo(e.target.value)}
-                disabled={saving}
-              >
-                <option value="" disabled hidden>
-                  Pilih penanggung jawab
-                </option>
-
-                {users.map((user) => (
-                  <option key={user.id} value={user.id}>
-                    {user.name}
-                    {user.id === currentUserId &&
-                    user.role === "Project Manager"
-                      ? " — Saya (Project Manager)"
-                      : ` — ${user.role}`}
-                  </option>
-                ))}
-              </CustomSelect>
-            </div>
-          </>
-        )}
-
-        {/* PRIORITAS DAN STATUS */}
-        <div
-          className={`grid grid-cols-1 gap-5 ${
-            isStaff ? "md:grid-cols-1" : "md:grid-cols-2"
-          }`}
-        >
-          {!isStaff && (
-            <div className={fieldClass}>
-              <label htmlFor="priority" className={TEXT.label}>
-                Prioritas
-              </label>
-
-              <CustomSelect
-                id="priority"
-                value={priority}
-                onChange={(e) => setPriority(e.target.value)}
-                required
-                disabled={saving}
-              >
-                <option value="" disabled hidden>
-                  Pilih prioritas
-                </option>
-                <option value="Low">Rendah</option>
-                <option value="Medium">Sedang</option>
-                <option value="High">Tinggi</option>
-              </CustomSelect>
-            </div>
-          )}
-
-          <div className={fieldClass}>
-            <label htmlFor="status" className={TEXT.label}>
-              Status Tugas
-            </label>
-
-            <CustomSelect
-              id="status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-              required
-              disabled={saving}
-            >
-              <option value="" disabled hidden>
-                Pilih status tugas
+        <div className={fieldClass}>
+          <label htmlFor="project" className={TEXT.label}>
+            Proyek <span className="text-red-500">*</span>
+          </label>
+          <CustomSelect
+            id="project"
+            value={projectId}
+            onChange={(e) => handleProjectChange(e.target.value)}
+            required
+            disabled={loading || saving}
+          >
+            <option value="" disabled hidden>Pilih proyek</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.project_name}
               </option>
-              <option value="Pending">Belum Dimulai</option>
-              <option value="In Progress">Berjalan</option>
-              <option value="Completed">Selesai</option>
-            </CustomSelect>
-          </div>
+            ))}
+          </CustomSelect>
         </div>
 
-        {!isStaff && (
-          <>
-            {/* TENGGAT WAKTU */}
-            <div className={fieldClass}>
-              <label htmlFor="deadline" className={TEXT.label}>
-                Tenggat Waktu
-              </label>
+        <div className={fieldClass}>
+          <label htmlFor="milestone" className={TEXT.label}>Milestone</label>
+          <CustomSelect
+            id="milestone"
+            value={milestoneId}
+            onChange={(e) => setMilestoneId(e.target.value)}
+            disabled={!projectId || loadingMilestones || saving}
+          >
+            <option value="">
+              {!projectId
+                ? "Pilih proyek terlebih dahulu"
+                : loadingMilestones
+                  ? "Memuat milestone proyek..."
+                  : milestones.length === 0
+                    ? "Belum ada milestone proyek"
+                    : "Pilih milestone proyek"}
+            </option>
+            {milestones.map((milestone) => (
+              <option key={milestone.id} value={milestone.id}>
+                {milestone.name}
+              </option>
+            ))}
+          </CustomSelect>
+          {projectId && !loadingMilestones && milestones.length === 0 && (
+            <p className="text-xs leading-5 text-[#777777]">
+              Belum ada tahapan proyek untuk proyek ini.
+            </p>
+          )}
+        </div>
 
-              <input
-                id="deadline"
-                type="date"
-                value={deadline}
-                onChange={(e) => setDeadline(e.target.value)}
-                onClick={(e) => {
-                  const input = e.currentTarget;
+        <div className={fieldClass}>
+          <label htmlFor="title" className={TEXT.label}>
+            Nama Tugas <span className="text-red-500">*</span>
+          </label>
+          <input
+            id="title"
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Masukkan nama tugas"
+            className={TEXT.input}
+            required
+            disabled={loading || saving}
+          />
+        </div>
 
-                  if (typeof input.showPicker === "function") {
-                    input.showPicker();
-                  }
-                }}
-                disabled={saving}
-                className={`${TEXT.input} cursor-pointer pr-4 [color-scheme:light]`}
-              />
-            </div>
+        <div className={fieldClass}>
+          <label htmlFor="description" className={TEXT.label}>Deskripsi Tugas</label>
+          <textarea
+            id="description"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={4}
+            placeholder="Jelaskan pekerjaan yang perlu dilakukan..."
+            className={TEXT.textarea}
+            disabled={loading || saving}
+          />
+        </div>
 
-            {/* VISIBILITAS KLIEN */}
-            <div className="flex items-start gap-3 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] p-4">
-              <input
-                id="clientVisible"
-                type="checkbox"
-                checked={clientVisible}
-                onChange={(e) => setClientVisible(e.target.checked)}
-                disabled={saving}
-                className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#B7FE1A] disabled:cursor-not-allowed"
-              />
+        <div className={fieldClass}>
+          <label htmlFor="assignedTo" className={TEXT.label}>Penanggung Jawab</label>
+          <CustomSelect
+            id="assignedTo"
+            value={assignedTo}
+            onChange={(e) => setAssignedTo(e.target.value)}
+            disabled={loading || saving}
+          >
+            <option value="">Pilih penanggung jawab</option>
+            {users.map((user) => (
+              <option key={user.id} value={user.id}>
+                {user.name}
+                {user.id === currentUserId && user.role === "Project Manager"
+                  ? " — Saya (Project Manager)"
+                  : ` — ${user.role}`}
+              </option>
+            ))}
+          </CustomSelect>
+        </div>
 
-              <div>
-                <label
-                  htmlFor="clientVisible"
-                  className="cursor-pointer text-sm font-medium text-[#1f1e30]"
-                >
-                  Tampilkan kepada klien
-                </label>
+        <div className={fieldClass}>
+          <label htmlFor="deadline" className={TEXT.label}>Tenggat Waktu</label>
+          <input
+            id="deadline"
+            type="date"
+            value={deadline}
+            onChange={(e) => setDeadline(e.target.value)}
+            onClick={(e) => {
+              const input = e.currentTarget;
+              if (typeof input.showPicker === "function") input.showPicker();
+            }}
+            disabled={loading || saving}
+            className={`${TEXT.input} cursor-pointer pr-4 [color-scheme:light]`}
+          />
+        </div>
 
-                <p className="mt-1 text-sm leading-6 text-[#777777]">
-                  Tugas ini dapat dilihat klien melalui halaman proyek publik.
-                </p>
-              </div>
-            </div>
-          </>
-        )}
+        <div className="rounded-xl border border-[#EEEEEE] p-4">
+          <label className="flex cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              checked={clientVisible}
+              onChange={(e) => setClientVisible(e.target.checked)}
+              disabled={loading || saving}
+              className="mt-1 h-4 w-4 rounded border-[#D1D5DB] accent-[#B7FE1A]"
+            />
+            <span className="flex flex-col gap-1">
+              <span className="text-sm font-medium text-[#1f1e30]">Tampilkan tugas kepada klien</span>
+              <span className="text-xs leading-5 text-[#777777]">
+                Jika dinonaktifkan, tugas tidak ditampilkan pada halaman publik proyek.
+                Pengaturan ini tidak mengubah status tugas.
+              </span>
+            </span>
+          </label>
+        </div>
 
-        {/* TOMBOL */}
         <div className="flex flex-col-reverse gap-3 pt-5 sm:flex-row sm:justify-end">
           <button
             type="button"
             onClick={() => router.push("/dashboard/tasks")}
-            disabled={saving}
+            disabled={loading || saving}
             className={TEXT.secondaryButton}
           >
             Batal
           </button>
-
           <button
             type="submit"
-            disabled={saving || !hasChanges || (!isStaff && loadingMilestones)}
+            disabled={loading || saving || !hasChanges || loadingMilestones}
             className={TEXT.primaryButton}
           >
             {saving ? "Menyimpan..." : "Simpan"}

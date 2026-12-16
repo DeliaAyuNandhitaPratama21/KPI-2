@@ -21,7 +21,7 @@ type Task = {
 type FileRecord = {
   id: string;
   project_id: string;
-  uploaded_by: string;
+  uploaded_by: string | null;
   task_id: string | null;
   file_name: string;
   storage_path: string;
@@ -668,9 +668,7 @@ export default function EditFilePage() {
                 ? "Memuat tugas..."
                 : !projectId
                   ? "Pilih proyek terlebih dahulu"
-                  : tasks.length === 0
-                    ? "Tidak ada tugas pada proyek ini"
-                    : "File tidak terkait tugas"}
+                  : "Tanpa Tugas"}
             </option>
 
             {taskId && !selectedTask && record?.task_id === taskId && (

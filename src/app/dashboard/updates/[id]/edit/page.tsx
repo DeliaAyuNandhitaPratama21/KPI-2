@@ -279,7 +279,7 @@ export default function EditProjectUpdatePage() {
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    if (saving) return;
+    if (loading || saving || !initialValues) return;
 
     setError("");
 
@@ -485,8 +485,8 @@ export default function EditProjectUpdatePage() {
       link !== initialValues.link ||
       clientVisible !== initialValues.clientVisible);
 
-  // LOADING STATE
-  if (loading) {
+  // Tampilkan pesan jika proses pemuatan selesai tetapi data tidak tersedia.
+  if (!loading && !initialValues) {
     return (
       <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
         <div className="mb-6">
@@ -510,9 +510,11 @@ export default function EditProjectUpdatePage() {
             Kembali
           </Link>
         </div>
-
-        <div className={formClass}>
-          <p className="text-sm text-[#777777]">Memuat data...</p>
+        <div
+          role="alert"
+          className="max-w-5xl rounded-xl border border-red-200 bg-white px-4 py-3 text-sm text-red-600"
+        >
+          {error || "Data pembaruan proyek tidak dapat dimuat."}
         </div>
       </main>
     );
@@ -567,7 +569,7 @@ export default function EditProjectUpdatePage() {
               value={projectId}
               onChange={(e) => setProjectId(e.target.value)}
               required
-              disabled={saving}
+              disabled={loading || saving}
               className={`${TEXT.input} appearance-none pr-12`}
             >
               <option value="" disabled hidden>
@@ -605,7 +607,7 @@ export default function EditProjectUpdatePage() {
             placeholder="Contoh: Pengembangan Halaman Utama"
             className={TEXT.input}
             required
-            disabled={saving}
+            disabled={loading || saving}
           />
         </div>
 
@@ -623,7 +625,7 @@ export default function EditProjectUpdatePage() {
             rows={7}
             className={TEXT.textarea}
             required
-            disabled={saving}
+            disabled={loading || saving}
           />
         </div>
 
@@ -640,7 +642,7 @@ export default function EditProjectUpdatePage() {
             onChange={(e) => setLink(e.target.value)}
             placeholder="https://..."
             className={TEXT.input}
-            disabled={saving}
+            disabled={loading || saving}
           />
 
           <p className="text-xs leading-5 text-[#777777]">
@@ -657,7 +659,7 @@ export default function EditProjectUpdatePage() {
             checked={clientVisible}
             onChange={(e) => setClientVisible(e.target.checked)}
             className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[#B7FE1A]"
-            disabled={saving}
+            disabled={loading || saving}
             aria-label="Tampilkan kepada Klien"
           />
 
@@ -681,7 +683,7 @@ export default function EditProjectUpdatePage() {
 
           <button
             type="submit"
-            disabled={saving || !hasChanges}
+            disabled={loading || saving || !hasChanges}
             className={TEXT.primaryButton}
           >
             {saving ? "Menyimpan..." : "Simpan"}

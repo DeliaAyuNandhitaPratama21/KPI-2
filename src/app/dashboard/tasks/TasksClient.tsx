@@ -14,6 +14,10 @@ type Task = {
   deadline: string | null;
   client_visible: boolean | null;
   assigned_to: string | null;
+  assignee:
+    | { id: string; name: string | null }
+    | { id: string; name: string | null }[]
+    | null;
   projects: {
     id: string | number;
     project_name: string | null;
@@ -95,6 +99,15 @@ export default function TasksClient({
   } = useQuery<Task[], Error>({
     queryKey: tasksQueryKey,
     queryFn: async () => {
+      // Setiap tugas hanya memiliki satu Staff melalui tasks.assigned_to.
+      // Nama penanggung jawab diambil langsung dari relasi users.
+      const assigneeRelation = `
+        assignee:users!tasks_assigned_to_fkey (
+          id,
+          name
+        )
+      `;
+
       let taskQuery = supabase
         .from("tasks")
         .select(
@@ -107,6 +120,7 @@ export default function TasksClient({
           deadline,
           client_visible,
           assigned_to,
+          ${assigneeRelation},
           projects!inner (
             id,
             project_name,
@@ -141,6 +155,8 @@ export default function TasksClient({
 
       return (data ?? []) as unknown as Task[];
     },
+    // Selalu ambil data terbaru saat halaman daftar tugas dibuka kembali.
+    refetchOnMount: "always",
   });
 
   // Jika refetch background gagal tetapi cache masih tersedia, pertahankan data lama.
@@ -211,7 +227,11 @@ export default function TasksClient({
           .toLocaleLowerCase("id-ID")
           .includes(keyword) ||
         (task.status ?? "").toLocaleLowerCase("id-ID").includes(keyword) ||
-        (task.priority ?? "").toLocaleLowerCase("id-ID").includes(keyword)
+        (task.priority ?? "").toLocaleLowerCase("id-ID").includes(keyword) ||
+        getTaskAssigneeNames(task)
+          .join(" ")
+          .toLocaleLowerCase("id-ID")
+          .includes(keyword)
       );
     });
   }, [tasks, keyword]);
@@ -323,6 +343,29 @@ export default function TasksClient({
           `Gagal mengubah visibilitas "${task.title}": ${error.message}`,
         );
       } else {
+        // Catat perubahan visibilitas setelah update tugas berhasil.
+        const projectId = Number(task.projects?.id);
+        const { error: activityError } = await supabase.rpc(
+          "create_activity_log",
+          {
+            p_action: "UPDATE_TASK_VISIBILITY",
+            p_description: newValue
+              ? `Menampilkan tugas "${task.title || "Tanpa Judul"}" kepada klien.`
+              : `Menyembunyikan tugas "${task.title || "Tanpa Judul"}" dari klien.`,
+            p_project_id: projectId,
+            p_metadata: {
+              task_id: task.id,
+              task_title: task.title,
+              previous_client_visible: previousValue,
+              client_visible: newValue,
+            },
+          },
+        );
+
+        if (activityError) {
+          console.error("Gagal mencatat aktivitas visibilitas tugas:", activityError);
+        }
+
         setSuccessMessage(
           newValue
             ? "Tugas berhasil ditampilkan kepada klien."
@@ -386,6 +429,25 @@ export default function TasksClient({
           "Tugas tidak ditemukan atau kamu tidak memiliki izin untuk menghapusnya.",
         );
         return;
+      }
+
+      // Catat penghapusan setelah data tugas benar-benar berhasil dihapus.
+      const projectId = Number(task.projects?.id);
+      const { error: activityError } = await supabase.rpc(
+        "create_activity_log",
+        {
+          p_action: "DELETE_TASK",
+          p_description: `Menghapus tugas "${task.title || "Tanpa Judul"}".`,
+          p_project_id: projectId,
+          p_metadata: {
+            task_id: task.id,
+            task_title: task.title,
+          },
+        },
+      );
+
+      if (activityError) {
+        console.error("Gagal mencatat aktivitas penghapusan tugas:", activityError);
       }
 
       queryClient.setQueryData<Task[]>(tasksQueryKey, (previous = []) =>
@@ -618,20 +680,12 @@ export default function TasksClient({
                       </div>
 
                       <div className="ml-3 flex min-w-[145px] flex-1 items-center gap-3 sm:flex-none">
-                        <svg
-                          className="h-5 w-5 shrink-0 text-[#777777]"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.8"
+                        <span
+                          className="material-symbols-outlined h-5 w-5 shrink-0 text-[#777777]"
                           aria-hidden="true"
                         >
-                          <rect x="3" y="5" width="18" height="16" rx="2" />
-                          <path
-                            d="M16 3v4M8 3v4M3 10h18"
-                            strokeLinecap="round"
-                          />
-                        </svg>
+                          calendar_month
+                        </span>
                         <div>
                           <p className="text-xs text-[#777777]">Deadline</p>
                           <p className="mt-0.5 whitespace-nowrap text-sm font-medium text-[#1f1e30]">
@@ -870,6 +924,15 @@ export default function TasksClient({
   );
 }
 
+function getTaskAssigneeNames(task: Task): string[] {
+  const assignee = Array.isArray(task.assignee)
+    ? task.assignee[0]
+    : task.assignee;
+  const name = assignee?.name?.trim();
+
+  return name ? [name] : [];
+}
+
 function TaskTableHeaderRow({
   canManageTasks,
   isStaff,
@@ -880,12 +943,12 @@ function TaskTableHeaderRow({
   return (
     <tr className="border-b border-[#EEEEEE] bg-[#fafaf9] text-left text-xs font-semibold uppercase tracking-wide text-[#777777]">
       <th className="px-7 py-4">Tugas</th>
+      <th className="px-7 py-4">Penanggung Jawab</th>
       <th className="px-7 py-4">Milestone</th>
-      <th className="px-7 py-4">Prioritas</th>
       <th className="px-7 py-4">Status</th>
       <th className="whitespace-nowrap px-7 py-4">Tenggat Waktu</th>
       {(canManageTasks || isStaff) && (
-        <th className="whitespace-nowrap px-7 py-4">Visibilitas Klien</th>
+        <th className="whitespace-nowrap px-7 py-4">Visibilitas</th>
       )}
       <th className="px-7 py-4 text-center">Tindakan</th>
     </tr>
@@ -920,9 +983,7 @@ function ProjectTaskTable({
   return (
     <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#D6D3D1] scrollbar-track-transparent hover:scrollbar-thumb-[#A8A8A8]">
       <table
-        className={`w-full table-auto ${
-          isStaff ? "min-w-[1000px]" : "min-w-[1150px]"
-        } border-collapse`}
+        className="w-full min-w-[1120px] table-auto border-collapse"
       >
         <tbody>
           {/* HEADER TABEL */}
@@ -1002,13 +1063,36 @@ function ProjectTaskRow({
           </p>
         )}
       </td>
+      <td className="px-7 py-4 align-middle">
+        {getTaskAssigneeNames(task).length > 0 ? (
+          <div className="flex min-w-[180px] flex-col items-start gap-2.5">
+            {getTaskAssigneeNames(task).map((name) => (
+              <div
+                key={`${task.id}-${name}`}
+                className="flex flex-wrap items-center gap-x-2 gap-y-1"
+              >
+                <span className="text-sm font-medium leading-5 text-[#1f1e30]">
+                  {name}
+                </span>
+                <span
+                  title="Staff"
+                  className="inline-flex shrink-0 items-center rounded-full bg-[#F3D49A] px-2 py-0.5 text-[10px] font-medium text-[#1f1e30]"
+                >
+                  Staff
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <span className="whitespace-nowrap text-xs text-[#777777]">
+            {task.assigned_to ? "Data penanggung jawab belum tersedia" : "-"}
+          </span>
+        )}
+      </td>
       <td className="px-7 py-4">
         <span className="text-sm text-[#555563]">
           {task.milestones?.name || "-"}
         </span>
-      </td>
-      <td className="px-7 py-4">
-        <PriorityBadge priority={task.priority} />
       </td>
       <td className="px-7 py-4">
         <StatusBadge status={task.status} />
@@ -1204,37 +1288,6 @@ function DeadlineDisplay({
   );
 }
 
-// PRIORITAS
-function PriorityBadge({ priority }: { priority: string | null }) {
-  const normalized = priority?.trim().toLowerCase() ?? "";
-
-  const styles =
-    normalized === "high" || normalized === "tinggi"
-      ? "bg-[#fce2d3]"
-      : normalized === "medium" || normalized === "sedang"
-        ? "bg-[#feefd2]"
-        : normalized === "low" || normalized === "rendah"
-          ? "bg-[#E8F5C8]"
-          : "bg-[#F5F5F4]";
-
-  const label =
-    normalized === "high" || normalized === "tinggi"
-      ? "Tinggi"
-      : normalized === "medium" || normalized === "sedang"
-        ? "Sedang"
-        : normalized === "low" || normalized === "rendah"
-          ? "Rendah"
-          : priority || "-";
-
-  return (
-    <span
-      className={`inline-flex items-center justify-center whitespace-nowrap rounded-full px-4 py-1 text-xs font-medium text-[#1f1e30] ${styles}`}
-    >
-      {label}
-    </span>
-  );
-}
-
 // STATUS
 function StatusBadge({ status }: { status: string | null }) {
   const normalizedStatus = status?.trim().toLowerCase() ?? "";
@@ -1307,7 +1360,7 @@ function VisibilityBadge({ visible }: { visible: boolean }) {
         visible ? "bg-[#f1ffcc]" : "bg-[#F5F5F4]"
       }`}
     >
-      {visible ? "Client" : "Internal"}
+      {visible ? "Klien" : "Internal"}
     </span>
   );
 }
@@ -1347,7 +1400,7 @@ function VisibilityToggle({
       </span>
 
       <span className="text-xs font-medium text-[#555563]">
-        {checked ? "Client" : "Internal"}
+        {checked ? "Klien" : "Internal"}
       </span>
     </button>
   );

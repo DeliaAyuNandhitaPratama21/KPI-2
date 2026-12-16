@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "../../../lib/supabase/client";
 import { createActivityLog } from "../../../lib/activity-log";
 
@@ -71,10 +72,24 @@ type FilesClientProps = {
 
 export default function FilesClient({ initialRole, userId }: FilesClientProps) {
   const [supabase] = useState(() => createClient());
+  const queryClient = useQueryClient();
   const role = initialRole;
   const currentUserId = userId;
 
-  const [files, setFiles] = useState<FileRecord[]>([]);
+  const filesQueryKey = useMemo(
+    () => ["files", userId, initialRole] as const,
+    [userId, initialRole],
+  );
+  const filesQuery = useQuery({
+    queryKey: filesQueryKey,
+    queryFn: () => loadFiles(initialRole, userId),
+    staleTime: Infinity,
+    gcTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+
+  const files = filesQuery.data ?? [];
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [expandedProjectIds, setExpandedProjectIds] = useState<string[]>([]);
@@ -88,7 +103,6 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
     return () => clearTimeout(timeout);
   }, [searchInput]);
 
-  const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<FileRecord | null>(null);
   const [visibilityTarget, setVisibilityTarget] = useState<FileRecord | null>(
@@ -118,12 +132,18 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
     const params = new URLSearchParams(window.location.search);
     const successType = params.get("success");
 
+    if (successType === "uploaded" || successType === "updated") {
+      // Upload/edit dilakukan di halaman terpisah. Invalidasi cache agar
+      // data terbaru diambil di latar belakang, sementara cache lama tetap tampil.
+      void queryClient.invalidateQueries({ queryKey: filesQueryKey });
+    }
+
     if (successType === "uploaded") {
       setActionSuccess("File berhasil diunggah.");
     } else if (successType === "updated") {
       setActionSuccess("File berhasil diperbarui.");
     }
-  }, []);
+  }, [queryClient, filesQueryKey, userId, initialRole]);
 
   // Tampilkan notifikasi setelah scroll ke atas selesai.
   useEffect(() => {
@@ -163,50 +183,12 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
       window.removeEventListener("scrollend", showNotification);
     };
   }, [pendingDeleteSuccess]);
-  // LOAD FILES MENGGUNAKAN USER DAN ROLE DARI SERVER COMPONENT.
-  useEffect(() => {
-    let isMounted = true;
-
-    async function initializePage() {
-      setLoading(true);
-      setError("");
-
-      try {
-        await loadFiles(initialRole, userId, () => isMounted);
-      } catch (err) {
-        if (isMounted) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Terjadi kesalahan saat memuat data file.",
-          );
-        }
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
-      }
-    }
-
-    initializePage();
-
-    return () => {
-      isMounted = false;
-    };
-    // loadFiles menggunakan client Supabase yang stabil dari useState.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialRole, userId, supabase]);
-
-  // LOAD FILES DARI PROYEK AKTIF.
+  // Ambil data file. Hasilnya dikelola dan disimpan oleh React Query.
   // Staff hanya melihat file yang terhubung dengan tugas yang ditugaskan kepadanya.
-  // LOAD FILES DARI PROYEK AKTIF.
   async function loadFiles(
     currentRole: string,
     currentUserId: string,
-    isActive: () => boolean = () => true,
-  ) {
-    setError("");
-
+  ): Promise<FileRecord[]> {
     let assignedTaskIds: string[] = [];
 
     if (currentRole === "Staff") {
@@ -219,11 +201,10 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
         throw new Error(`Gagal memuat tugas Staff: ${tasksError.message}`);
       }
 
-      assignedTaskIds = (assignedTasks || []).map((task) => task.id);
+      assignedTaskIds = (assignedTasks || []).map((task) => String(task.id));
 
       if (assignedTaskIds.length === 0) {
-        if (isActive()) setFiles([]);
-        return;
+        return [];
       }
     }
 
@@ -277,9 +258,7 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
       throw new Error(`Gagal memuat daftar file: ${error.message}`);
     }
 
-    if (isActive()) {
-      setFiles((data || []) as unknown as FileRecord[]);
-    }
+    return (data || []) as unknown as FileRecord[];
   }
 
   // FORMAT SIZE
@@ -322,6 +301,35 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
     }
 
     return uploader;
+  }
+
+  // Admin dapat mengelola semua file.
+  // PM hanya dapat mengelola file non-Admin pada proyek yang dapat diaksesnya.
+  // Jika informasi uploader tidak tersedia, akses PM ditolak (fail-safe).
+  function canManageFile(file: FileRecord) {
+    if (role === "Admin") return true;
+
+    if (role === "Project Manager") {
+      const uploader = getUploader(file.uploader);
+      return Boolean(uploader?.role && uploader.role !== "Admin");
+    }
+
+    return false;
+  }
+
+  // Staff tetap hanya dapat mengedit/menghapus file yang diunggah sendiri.
+  function canEditFile(file: FileRecord) {
+    return (
+      canManageFile(file) ||
+      (role === "Staff" && file.uploaded_by === currentUserId)
+    );
+  }
+
+  function canDeleteFile(file: FileRecord) {
+    return (
+      canManageFile(file) ||
+      (role === "Staff" && file.uploaded_by === currentUserId)
+    );
   }
 
   // FILTER FILE BERDASARKAN NAMA FILE, TIPE, PROYEK, DAN TUGAS.
@@ -464,6 +472,14 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
   // BUKA POPUP KONFIRMASI VISIBILITAS FILE
   function handleToggleVisibility(file: FileRecord) {
     if (updatingVisibilityId !== null) return;
+
+    if (!canManageFile(file)) {
+      setVisibilityError(
+        "Kamu tidak memiliki izin untuk mengubah visibilitas file ini.",
+      );
+      return;
+    }
+
     setVisibilityError("");
     setVisibilityTarget(file);
   }
@@ -473,6 +489,13 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
     if (!visibilityTarget || updatingVisibilityId !== null) return;
 
     const file = visibilityTarget;
+
+    if (!canManageFile(file)) {
+      setVisibilityError(
+        "Project Manager tidak dapat mengubah visibilitas file yang diunggah Admin.",
+      );
+      return;
+    }
     const newVisibility = !file.client_visible;
 
     setUpdatingVisibilityId(file.id);
@@ -526,14 +549,11 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
         console.error("Activity log error:", logErr);
       }
 
-      // UPDATE UI
-      setFiles((current) =>
+      // Perbarui cache React Query tanpa mengambil ulang seluruh daftar file.
+      queryClient.setQueryData<FileRecord[]>(filesQueryKey, (current = []) =>
         current.map((item) =>
           item.id === file.id
-            ? {
-                ...item,
-                client_visible: newVisibility,
-              }
+            ? { ...item, client_visible: newVisibility }
             : item,
         ),
       );
@@ -558,6 +578,16 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
   // BUKA POPUP KONFIRMASI HAPUS FILE
   function handleDelete(file: FileRecord) {
     if (deletingId) return;
+
+    if (!canDeleteFile(file)) {
+      setDeleteError(
+        role === "Project Manager"
+          ? "Project Manager tidak dapat menghapus file yang diunggah Admin."
+          : "Kamu hanya bisa menghapus file yang kamu unggah sendiri.",
+      );
+      return;
+    }
+
     setDeleteError("");
     setDeleteTarget(file);
   }
@@ -566,15 +596,11 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
   async function confirmDelete() {
     if (!deleteTarget || deletingId) return;
 
-    // Validasi hak hapus berdasarkan role dan pengunggah file.
-    const uploader = getUploader(deleteTarget.uploader);
-
-    const canDelete =
-      role === "Admin" ||
-      (role === "Project Manager" && uploader?.role !== "Admin") ||
-      (role === "Staff" && deleteTarget.uploaded_by === currentUserId);
-
-    if (!canDelete) {
+    // Periksa ulang izin sebelum operasi hapus.
+    // PM tidak boleh menghapus file yang diunggah Admin.
+    // Staff hanya boleh menghapus file yang diunggah sendiri.
+    // RLS pada tabel files dan Storage tetap menjadi pengamanan utama.
+    if (!canDeleteFile(deleteTarget)) {
       setDeleteError(
         role === "Project Manager"
           ? "Project Manager tidak dapat menghapus file yang diunggah Admin."
@@ -610,8 +636,10 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
         );
       }
 
-      // Database sudah terhapus. Hapus baris dari UI tanpa menunggu Storage.
-      setFiles((current) => current.filter((item) => item.id !== file.id));
+      // Database sudah terhapus. Hapus baris dari cache tanpa menunggu Storage.
+      queryClient.setQueryData<FileRecord[]>(filesQueryKey, (current = []) =>
+        current.filter((item) => item.id !== file.id),
+      );
       setDeleteTarget(null);
 
       // 2. HAPUS FILE FISIK DARI STORAGE.
@@ -763,16 +791,45 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
         </div>
       )}
 
+      {filesQuery.isError && (
+        <div
+          role="alert"
+          className="mb-6 max-w-full rounded-xl border border-red-200 bg-[#fce2d3] px-5 py-4 text-sm text-red-700"
+        >
+          {filesQuery.error instanceof Error
+            ? filesQuery.error.message
+            : "Gagal memuat data file."}
+          <button
+            type="button"
+            onClick={() => void filesQuery.refetch()}
+            className="ml-3 font-semibold underline"
+          >
+            Coba lagi
+          </button>
+        </div>
+      )}
+
       {/* FILE LIST */}
       <section className={TEXT.card}>
         {/* SECTION HEADER */}
         <div className="border-b border-[#EEEEEE] px-5 py-5 sm:px-6">
           <h2 className={TEXT.sectionTitle}>Daftar File</h2>
 
-          <p className={TEXT.subtitle}>{filteredFiles.length} file terdaftar</p>
+          <p className={TEXT.subtitle}>
+            {filesQuery.isPending
+              ? "Memuat daftar file..."
+              : `${filteredFiles.length} file terdaftar`}
+            {!filesQuery.isPending && filesQuery.isFetching
+              ? " · Memperbarui..."
+              : ""}
+          </p>
         </div>
 
-        {filteredFiles.length > 0 ? (
+        {filesQuery.isPending ? (
+          <div className="flex min-h-[254px] items-center justify-center text-sm text-[#777777]">
+            Memuat data file...
+          </div>
+        ) : filteredFiles.length > 0 ? (
           <div className="space-y-4 p-4">
             {projectGroups.map((project) => {
               const isExpanded = expandedProjectIds.includes(project.projectId);
@@ -800,29 +857,7 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
                         </p>
                       </div>
                     </div>
-                    <div className="flex w-full flex-wrap items-center gap-5 sm:ml-auto sm:w-auto sm:flex-nowrap sm:justify-end sm:gap-6">
-                      <div className="flex min-w-[145px] flex-none items-center gap-3">
-                        <svg
-                          className="h-5 w-5 shrink-0 text-[#777777]"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.8"
-                          aria-hidden="true"
-                        >
-                          <rect x="3" y="5" width="18" height="16" rx="2" />
-                          <path
-                            d="M16 3v4M8 3v4M3 10h18"
-                            strokeLinecap="round"
-                          />
-                        </svg>
-                        <div>
-                          <p className="text-xs text-[#777777]">File terbaru</p>
-                          <p className="mt-0.5 whitespace-nowrap text-sm font-medium text-[#1f1e30]">
-                            {formatDate(project.files[0]?.created_at)}
-                          </p>
-                        </div>
-                      </div>
+                    <div className="flex w-full items-center justify-end sm:ml-auto sm:w-auto">
                       <span
                         className={`ml-auto shrink-0 text-[#777777] transition-transform ${isExpanded ? "rotate-180" : ""}`}
                       >
@@ -865,21 +900,12 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
                             {project.files.map((file) => {
                               const uploader = getUploader(file.uploader);
                               const task = getTask(file.tasks);
-                              const canManage =
+                              const canViewUploader =
                                 role === "Admin" || role === "Project Manager";
-                              const canEdit =
-                                role === "Admin" ||
-                                (role === "Project Manager" &&
-                                  uploader?.role !== "Admin") ||
-                                (role === "Staff" &&
-                                  file.uploaded_by === currentUserId);
-                              const canDelete =
-                                role === "Admin" ||
-                                (role === "Project Manager" &&
-                                  uploader?.role !== "Admin") ||
-                                (role === "Staff" &&
-                                  file.uploaded_by === currentUserId);
-
+                              // File Admin hanya dapat diunduh oleh PM.
+                              const canManage = canManageFile(file);
+                              const canEdit = canEditFile(file);
+                              const canDelete = canDeleteFile(file);
                               return (
                                 <tr
                                   key={file.id}
@@ -900,17 +926,33 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
                                   </td>
 
                                   {/* UPLOADER - ADMIN DAN PM */}
-                                  {canManage && (
+                                  {canViewUploader && (
                                     <td className="px-7 py-4 align-middle">
-                                      <p
-                                        className={`${TEXT.primary} break-words`}
-                                      >
-                                        {uploader?.name ||
-                                          "Pengguna tidak diketahui"}
-                                      </p>
-                                      <p className="mt-1 text-xs text-[#777777]">
-                                        {uploader?.role || "-"}
-                                      </p>
+                                      <div className="flex flex-nowrap items-center gap-x-2">
+                                        <span
+                                          className={`${TEXT.primary} whitespace-nowrap`}
+                                        >
+                                          {uploader?.name ||
+                                            "Pengguna tidak diketahui"}
+                                        </span>
+                                        {uploader?.role && (
+                                          <span
+                                            title={uploader.role}
+                                            className={`inline-flex h-6 shrink-0 items-center justify-center rounded-full px-2 leading-none text-[10px] font-medium ${
+                                              uploader.role ===
+                                              "Project Manager"
+                                                ? "bg-[#DCE8F2] text-[#1f1e30]"
+                                                : uploader.role === "Staff"
+                                                  ? "bg-[#F3D49A] text-[#1f1e30]"
+                                                  : "bg-[#F8D2C5] text-[#1f1e30]"
+                                            }`}
+                                          >
+                                            {uploader.role === "Project Manager"
+                                              ? "PM"
+                                              : uploader.role}
+                                          </span>
+                                        )}
+                                      </div>
                                     </td>
                                   )}
 

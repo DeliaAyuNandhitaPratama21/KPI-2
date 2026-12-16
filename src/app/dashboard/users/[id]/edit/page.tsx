@@ -31,12 +31,10 @@ const formClass =
 
 function getRoleStyle(role: string | null) {
   switch (role) {
-    case "Admin":
-      return "bg-[#fce2d3]";
     case "Project Manager":
       return "bg-[#DCE8F2]";
     case "Staff":
-      return "bg-[#D5EDE8]";
+      return "bg-[#F3D49A]";
     default:
       return "bg-[#F5F5F4]";
   }
@@ -214,18 +212,6 @@ export default function EditUserPage() {
     }
   }
 
-  // Tampilan loading
-  if (loading) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f7f7f5] px-5 text-[#1f1e30]">
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#1f1e30]/30 border-t-[#1f1e30]" />
-          <p className="text-sm text-[#777777]">Memuat data pengguna...</p>
-        </div>
-      </main>
-    );
-  }
-
   // Tampilan error
   if (error && !user) {
     return (
@@ -251,7 +237,7 @@ export default function EditUserPage() {
     );
   }
 
-  if (!user) {
+  if (!user && !loading) {
     return (
       <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
         <div className="max-w-5xl rounded-2xl border border-[#EEEEEE] bg-white p-5 shadow-[0_2px_10px_rgba(31,30,48,0.04)]">
@@ -305,19 +291,19 @@ export default function EditUserPage() {
 
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold text-[#1f1e30]">
-              {name || "Unnamed User"}
+              {loading ? "Memuat data..." : name || "Unnamed User"}
             </p>
 
             <p className="mt-1 truncate text-sm text-[#777777]">
-              {email || "-"}
+              {loading ? "Memuat..." : email || "-"}
             </p>
 
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <span className="text-xs text-[#777777]">Role saat ini:</span>
               <span
-                className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium text-[#1f1e30] ${getRoleStyle(user.role)}`}
+                className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium text-[#1f1e30] ${getRoleStyle(user?.role ?? null)}`}
               >
-                {user.role || "Unknown"}
+                {loading ? "Memuat..." : user?.role || "Unknown"}
               </span>
             </div>
           </div>
@@ -335,9 +321,9 @@ export default function EditUserPage() {
             value={name}
             onChange={(e) => setName(e.target.value)}
             className={TEXT.input}
-            placeholder="Masukkan nama pengguna"
             required
-            disabled={saving}
+            disabled={loading || saving}
+            placeholder={loading ? "Memuat..." : "Masukkan nama pengguna"}
           />
         </div>
 
@@ -353,9 +339,9 @@ export default function EditUserPage() {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className={TEXT.input}
-            placeholder="Masukkan email"
             required
-            disabled={saving}
+            disabled={loading || saving}
+            placeholder={loading ? "Memuat..." : "Masukkan email"}
           />
         </div>
 
@@ -372,13 +358,17 @@ export default function EditUserPage() {
               onChange={(e) => setRole(e.target.value)}
               className={`${TEXT.input} appearance-none pr-11`}
               required
-              disabled={saving}
+              disabled={loading || saving}
             >
-              {ROLES.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
+              {loading ? (
+                <option value="">Memuat...</option>
+              ) : (
+                ROLES.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))
+              )}
             </select>
 
             <svg
@@ -423,7 +413,7 @@ export default function EditUserPage() {
             type="button"
             onClick={() => router.push("/dashboard/users")}
             className={TEXT.secondaryButton}
-            disabled={saving}
+            disabled={loading || saving}
           >
             Batal
           </button>
@@ -431,14 +421,16 @@ export default function EditUserPage() {
           <button
             type="submit"
             disabled={
+              loading ||
               saving ||
+              !user ||
               (name.trim() === (user.name || "") &&
                 email.trim() === (user.email || "") &&
                 role === (user.role || "Staff"))
             }
             className={TEXT.primaryButton}
           >
-            {saving ? "Menyimpan..." : "Simpan"}
+            {loading ? "Memuat..." : saving ? "Menyimpan..." : "Simpan"}
           </button>
         </div>
       </form>

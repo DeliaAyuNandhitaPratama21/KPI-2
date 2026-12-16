@@ -124,11 +124,8 @@ export default function NewTaskPage() {
   const [milestoneId, setMilestoneId] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [assignedTo, setAssignedTo] = useState("");
-  const [priority, setPriority] = useState("");
-  const [status, setStatus] = useState("");
+  const [assignedToId, setAssignedToId] = useState("");
   const [deadline, setDeadline] = useState("");
-  const [clientVisible, setClientVisible] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [loadingMilestones, setLoadingMilestones] = useState(false);
@@ -369,7 +366,7 @@ export default function NewTaskPage() {
   function handleProjectChange(newProjectId: string) {
     setProjectId(newProjectId);
     setMilestoneId("");
-    setAssignedTo("");
+    setAssignedToId("");
     setMilestones([]);
     setAssignees([]);
     setError("");
@@ -410,15 +407,17 @@ export default function NewTaskPage() {
       return;
     }
 
-    // VALIDASI PENANGGUNG JAWAB: hanya Staff yang dapat ditugaskan.
-    if (!assignedTo) {
-      setError("Silakan pilih Staff sebagai penanggung jawab tugas.");
+    // VALIDASI PENANGGUNG JAWAB: setiap tugas hanya memiliki satu Staff.
+    const selectedAssignee = assignees.find(
+      (user) => user.id === assignedToId,
+    );
+
+    if (!selectedAssignee) {
+      setError("Silakan pilih satu Staff sebagai penanggung jawab tugas.");
       return;
     }
 
-    const selectedUser = assignees.find((user) => user.id === assignedTo);
-
-    if (selectedUser?.role !== "Staff") {
+    if (selectedAssignee.role !== "Staff") {
       setError("Penanggung jawab tugas harus merupakan Staff.");
       return;
     }
@@ -426,37 +425,38 @@ export default function NewTaskPage() {
     setSaving(true);
 
     try {
-      const { data: task, error: taskError } = await supabase
-        .from("tasks")
-        .insert({
-          project_id: projectId,
-          milestone_id: milestoneId || null,
-          title: title.trim(),
-          description: description.trim() || null,
-          assigned_to: assignedTo || null,
-          priority,
-          status,
-          deadline: deadline || null,
-          client_visible: clientVisible,
-        })
-        .select(
-          `
-          id,
-          project_id,
-          title,
-          assigned_to,
-          status,
-          priority,
-          deadline,
-          client_visible
-        `,
-        )
-        .single();
+      // RPC menyimpan tugas dan seluruh penanggung jawab dalam satu transaksi.
+      // assigned_to tetap diisi Staff pertama untuk kompatibilitas data lama.
+      const { data: taskData, error: taskError } = await supabase.rpc(
+        "create_task_with_assignees",
+        {
+          p_project_id: Number(projectId),
+          p_milestone_id: milestoneId ? Number(milestoneId) : null,
+          p_title: title.trim(),
+          p_description: description.trim() || null,
+          p_assignee_ids: [assignedToId],
+          p_priority: "Medium", // Nilai bawaan untuk kompatibilitas database; tidak dipilih pengguna.
+          p_status: "Pending",
+          p_deadline: deadline || null,
+          p_client_visible: false,
+        },
+      );
 
       if (taskError) {
         setError(`Tugas gagal disimpan: ${taskError.message}`);
         return;
       }
+
+      const task = taskData as {
+        id: number | string;
+        project_id: number | string;
+        title: string;
+        assigned_to: string | null;
+        status: string;
+        priority: string;
+        deadline: string | null;
+        client_visible: boolean;
+      } | null;
 
       if (!task) {
         setError("Tugas belum berhasil disimpan. Silakan coba lagi.");
@@ -474,10 +474,10 @@ export default function NewTaskPage() {
             task_id: task.id,
             title: task.title,
             assigned_to: task.assigned_to,
+            assigned_to_ids: [assignedToId],
+            assigned_staff_names: [selectedAssignee.name],
             status: task.status,
-            priority: task.priority,
             deadline: task.deadline,
-            client_visible: task.client_visible,
           },
         });
 
@@ -630,14 +630,15 @@ export default function NewTaskPage() {
         {/* PENANGGUNG JAWAB */}
         <div className={fieldClass}>
           <label htmlFor="assignedTo" className={TEXT.label}>
-            Penanggung Jawab
+            Penanggung Jawab <span className="text-red-500">*</span>
           </label>
 
           <CustomSelect
             id="assignedTo"
-            value={assignedTo}
-            onChange={(e) => setAssignedTo(e.target.value)}
-            disabled={loading || loadingAssignees || !projectId || saving}
+            value={assignedToId}
+            onChange={(e) => setAssignedToId(e.target.value)}
+            required
+            disabled={!projectId || loadingAssignees || saving || assignees.length === 0}
           >
             <option value="" disabled hidden>
               {!projectId
@@ -645,68 +646,30 @@ export default function NewTaskPage() {
                 : loadingAssignees
                   ? "Memuat anggota proyek..."
                   : assignees.length === 0
-                    ? "Belum ada anggota proyek"
-                    : "Pilih penanggung jawab"}
+                    ? "Belum ada Staff anggota proyek"
+                    : "Pilih Staff"}
             </option>
 
             {assignees.map((user) => (
               <option key={user.id} value={user.id}>
-                {user.name} — Staff
+                {user.name}
               </option>
             ))}
           </CustomSelect>
 
-          {projectId && !loadingAssignees && assignees.length === 0 && (
+          {!projectId ? (
+            <p className="text-xs leading-5 text-[#777777]">
+              Pilih proyek terlebih dahulu untuk melihat anggota Staff.
+            </p>
+          ) : !loadingAssignees && assignees.length === 0 ? (
             <p className="text-xs leading-5 text-[#777777]">
               Belum ada Staff yang terdaftar sebagai anggota proyek ini.
             </p>
+          ) : (
+            <p className="text-xs leading-5 text-[#777777]">
+              Pilih satu Staff dari anggota proyek sebagai penanggung jawab tugas.
+            </p>
           )}
-        </div>
-
-        {/* PRIORITAS DAN STATUS */}
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          <div className={fieldClass}>
-            <label htmlFor="priority" className={TEXT.label}>
-              Prioritas
-            </label>
-
-            <CustomSelect
-              id="priority"
-              value={priority}
-              onChange={(e) => setPriority(e.target.value)}
-              required
-              disabled={saving}
-            >
-              <option value="" disabled hidden>
-                Pilih prioritas
-              </option>
-              <option value="Low">Rendah</option>
-              <option value="Medium">Sedang</option>
-              <option value="High">Tinggi</option>
-            </CustomSelect>
-          </div>
-
-          <div className={fieldClass}>
-            <label htmlFor="status" className={TEXT.label}>
-              Status Tugas
-            </label>
-
-            <CustomSelect
-              id="status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-              required
-              disabled={saving}
-            >
-              <option value="" disabled hidden>
-                Pilih status tugas
-              </option>
-              <option value="Pending">Belum Dimulai</option>
-              <option value="In Progress">Berjalan</option>
-              <option value="Ditunda">Ditunda</option>
-              <option value="Completed">Selesai</option>
-            </CustomSelect>
-          </div>
         </div>
 
         {/* TENGGAT WAKTU */}
@@ -732,31 +695,6 @@ export default function NewTaskPage() {
           />
         </div>
 
-        {/* VISIBILITAS KLIEN */}
-        <div className="flex items-start gap-3 rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] p-4">
-          <input
-            id="clientVisible"
-            type="checkbox"
-            checked={clientVisible}
-            onChange={(e) => setClientVisible(e.target.checked)}
-            disabled={saving}
-            className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#B7FE1A]"
-          />
-
-          <div>
-            <label
-              htmlFor="clientVisible"
-              className="cursor-pointer text-sm font-medium text-[#1f1e30]"
-            >
-              Tampilkan kepada klien
-            </label>
-
-            <p className="mt-1 text-sm leading-6 text-[#777777]">
-              Tugas ini dapat dilihat klien melalui halaman proyek publik.
-            </p>
-          </div>
-        </div>
-
         {/* TOMBOL */}
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <button
@@ -775,7 +713,9 @@ export default function NewTaskPage() {
               saving ||
               projects.length === 0 ||
               loadingMilestones ||
-              loadingAssignees
+              loadingAssignees ||
+              assignees.length === 0 ||
+              !assignedToId
             }
             className={TEXT.primaryButton}
           >

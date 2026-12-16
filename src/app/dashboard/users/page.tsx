@@ -181,11 +181,11 @@ export default async function UsersPage({
   const getRoleStyle = (role: string | null) => {
     switch (role) {
       case "Admin":
-        return "bg-[#fce2d3]";
+        return "bg-[#F8D2C5]";
       case "Project Manager":
         return "bg-[#DCE8F2]";
       case "Staff":
-        return "bg-[#E8F5C8]";
+        return "bg-[#F3D49A]";
       default:
         return "bg-[#F5F5F4]";
     }

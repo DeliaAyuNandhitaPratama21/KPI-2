@@ -11,6 +11,9 @@ type QueryProviderProps = {
   userId: string;
 };
 
+const CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 jam
+const STALE_DURATION = 30 * 1000; // 30 detik
+
 export default function QueryProvider({
   children,
   userId,
@@ -35,10 +38,22 @@ function UserQueryProvider({
       new QueryClient({
         defaultOptions: {
           queries: {
-            staleTime: Infinity,
-            gcTime: Infinity,
+            // Data dianggap fresh selama 30 detik.
+            staleTime: STALE_DURATION,
+
+            // Cache dalam memory maksimal 24 jam.
+            gcTime: CACHE_DURATION,
+
+            // Ambil data terbaru jika query sudah stale.
+            refetchOnMount: true,
+
+            // Tidak mengambil data setiap kali tab difokuskan.
             refetchOnWindowFocus: false,
-            refetchOnReconnect: false,
+
+            // Perbarui data ketika koneksi kembali tersedia.
+            refetchOnReconnect: true,
+
+            // Percobaan ulang jika request gagal.
             retry: 1,
           },
         },
@@ -60,8 +75,12 @@ function UserQueryProvider({
       client={queryClient}
       persistOptions={{
         persister,
-        maxAge: Infinity,
-        buster: "enika-cache-v2",
+
+        // Cache Local Storage maksimal 24 jam.
+        maxAge: CACHE_DURATION,
+
+        // Versi baru untuk membuang cache versi sebelumnya.
+        buster: "enika-cache-v3",
       }}
     >
       {children}

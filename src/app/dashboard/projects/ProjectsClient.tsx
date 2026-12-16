@@ -265,6 +265,9 @@ export default function ProjectsClient({
     queryFn: () => fetchProjects(search),
     staleTime: Infinity,
     gcTime: Infinity,
+    // Selalu ambil ulang data ketika halaman daftar proyek dibuka kembali.
+    // Ini diperlukan agar hasil restore dari halaman Arsip tidak tertahan cache lama.
+    refetchOnMount: "always",
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
@@ -301,9 +304,9 @@ export default function ProjectsClient({
 
   const projects = data?.projects ?? [];
   const staffByProject = data?.staffByProject ?? {};
-  const isStaff = profile.role === "Staff";
   const isAdmin = profile.role === "Admin";
-  const canManage = isAdmin || profile.role === "Project Manager";
+  // Perubahan data proyek hanya boleh dilakukan oleh Admin.
+  const canManage = isAdmin;
 
   const updateSearch = useCallback((nextSearch: string) => {
     const params = new URLSearchParams(window.location.search);
@@ -386,20 +389,20 @@ export default function ProjectsClient({
           <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#D6D3D1] scrollbar-track-transparent hover:scrollbar-thumb-[#A8A8A8]">
             <table
               className={`w-full ${
-                isStaff ? "min-w-[1050px]" : "min-w-[1150px]"
+                isAdmin ? "min-w-[1150px]" : "min-w-[1050px]"
               } table-auto border-collapse text-left`}
             >
               <thead>
                 <tr className="border-b border-[#EEEEEE] bg-[#fafaf9] text-left text-xs font-semibold uppercase tracking-wide text-[#777777]">
                   <th className="whitespace-nowrap py-4 pl-5 pr-7 sm:pl-6">Nama Proyek</th>
                   <th className="whitespace-nowrap px-7 py-4">Nama Klien</th>
-                  <th className="whitespace-nowrap px-7 py-4">PIC</th>
+                  <th className="whitespace-nowrap px-7 py-4">Penanggung Jawab</th>
                   <th className="whitespace-nowrap px-7 py-4">Status Proyek</th>
                   <th className="px-7 py-4">Progres</th>
                   <th className="whitespace-nowrap px-7 py-4">Tenggat Waktu</th>
                   <th className="whitespace-nowrap px-7 py-4">Visibilitas</th>
                   <th className="whitespace-nowrap px-7 py-4">Tautan Publik</th>
-                  {!isStaff && <th className="px-7 py-4 text-center">Tindakan</th>}
+                  {isAdmin && <th className="px-7 py-4 text-center">Tindakan</th>}
                 </tr>
               </thead>
 
@@ -472,7 +475,7 @@ export default function ProjectsClient({
                               {staff.role && (
                                 <span
                                   title={staff.role}
-                                  className="inline-flex shrink-0 items-center rounded-full bg-[#E8F5C8] px-2 py-0.5 text-[10px] font-medium text-[#1f1e30]"
+                                  className="inline-flex shrink-0 items-center rounded-full bg-[#F3D49A] px-2 py-0.5 text-[10px] font-medium text-[#1f1e30]"
                                 >
                                   Staff
                                 </span>
@@ -551,20 +554,14 @@ export default function ProjectsClient({
                         )}
                       </td>
 
-                      {!isStaff && (
-                        <td className={`px-7 py-4 ${isAdmin ? "" : "text-center"}`}>
-                          <div className={isAdmin ? "" : "flex justify-center"}>
-                            <ProjectActions
-                              projectId={project.id}
-                              projectName={project.project_name || "Proyek tanpa nama"}
-                              canDelete={
-                                isAdmin ||
-                                (profile.role === "Project Manager" &&
-                                  project.pic_id === profile.id)
-                              }
-                              canArchive={isAdmin}
-                            />
-                          </div>
+                      {isAdmin && (
+                        <td className="px-7 py-4">
+                          <ProjectActions
+                            projectId={project.id}
+                            projectName={project.project_name || "Proyek tanpa nama"}
+                            canDelete={true}
+                            canArchive={true}
+                          />
                         </td>
                       )}
                     </tr>

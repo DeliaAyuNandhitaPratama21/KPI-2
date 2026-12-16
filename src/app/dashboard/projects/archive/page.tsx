@@ -1,3 +1,4 @@
+
 import { redirect } from "next/navigation";
 import { createClient } from "../../../../lib/supabase/server";
 import { requireRole } from "../../../auth/role-guard";
@@ -78,55 +79,98 @@ export default async function ArchivedProjectsPage({
   async function restoreProject(formData: FormData) {
     "use server";
 
-    // Halaman arsip hanya dapat diakses Admin, sehingga restore juga Admin-only.
+    // Restore hanya dapat dilakukan Admin.
     await requireRole(["Admin"]);
 
-    const projectId = Number(formData.get("projectId"));
+    const rawProjectId = formData.get("projectId");
+    const projectId = Number(rawProjectId);
 
-    if (!Number.isInteger(projectId) || projectId <= 0) {
+    if (
+      typeof rawProjectId !== "string" ||
+      !Number.isInteger(projectId) ||
+      projectId <= 0
+    ) {
       throw new Error("ID proyek tidak valid.");
     }
 
     const supabase = await createClient();
 
+    // Ambil data proyek tanpa join ke tabel clients.
     const { data: project, error: projectError } = await supabase
       .from("projects")
-      .select(
-        `
-        id,
-        client_id,
-        archived_by_client,
-        clients (
-          status
-        )
-      `,
-      )
+      .select("id, client_id, archived_by_client")
       .eq("id", projectId)
       .eq("is_archived", true)
-      .single();
+      .maybeSingle();
 
-    if (projectError || !project) {
-      throw new Error("Proyek tidak ditemukan atau sudah tidak diarsipkan.");
-    }
+    if (projectError) {
+      console.error("Gagal mengambil proyek untuk dipulihkan:", {
+        projectId,
+        message: projectError.message,
+        code: projectError.code,
+        details: projectError.details,
+        hint: projectError.hint,
+      });
 
-    const clientRelation = project.clients;
-
-    const client = Array.isArray(clientRelation)
-      ? clientRelation[0]
-      : clientRelation;
-
-    if (client?.status === "Archived") {
       throw new Error(
-        "Klien masih diarsipkan. Aktifkan kembali klien terlebih dahulu.",
+        `Gagal mengambil data proyek. ${projectError.message}`,
       );
     }
 
+    if (!project) {
+      console.error("Proyek tidak ditemukan untuk proses restore:", {
+        projectId,
+      });
+
+      throw new Error(
+        "Proyek tidak ditemukan, sudah aktif, atau tidak dapat diakses.",
+      );
+    }
+
+    // Periksa status klien secara terpisah.
+    if (project.client_id) {
+      const { data: client, error: clientError } = await supabase
+        .from("clients")
+        .select("status")
+        .eq("id", project.client_id)
+        .maybeSingle();
+
+      if (clientError) {
+        console.error("Gagal memeriksa status klien:", {
+          projectId,
+          clientId: project.client_id,
+          message: clientError.message,
+          code: clientError.code,
+          details: clientError.details,
+        });
+
+        throw new Error(
+          `Gagal memeriksa status klien. ${clientError.message}`,
+        );
+      }
+
+      if (!client) {
+        throw new Error(
+          "Data klien proyek tidak ditemukan. Periksa data relasi klien terlebih dahulu.",
+        );
+      }
+
+      if (client.status === "Archived") {
+        throw new Error(
+          "Klien masih diarsipkan. Aktifkan kembali klien terlebih dahulu.",
+        );
+      }
+    }
+
+    // Proyek yang diarsipkan bersama klien harus dipulihkan
+    // melalui halaman Arsip Klien.
     if (project.archived_by_client) {
       throw new Error(
         "Proyek ini diarsipkan bersama klien. Aktifkan kembali klien melalui halaman Arsip Klien untuk mengaktifkan proyek ini.",
       );
     }
 
+    // Pulihkan proyek.
     const { data: restoredProject, error: updateError } = await supabase
       .from("projects")
       .update({
@@ -140,15 +184,32 @@ export default async function ArchivedProjectsPage({
       .select("id")
       .maybeSingle();
 
-    if (updateError || !restoredProject) {
-      console.error("Gagal memulihkan proyek:", updateError);
+    if (updateError) {
+      console.error("Gagal memulihkan proyek:", {
+        projectId,
+        message: updateError.message,
+        code: updateError.code,
+        details: updateError.details,
+        hint: updateError.hint,
+      });
 
       throw new Error(
-        "Gagal memulihkan proyek. Data tidak ditemukan atau Anda tidak memiliki izin untuk melakukan tindakan ini.",
+        `Gagal memulihkan proyek. ${updateError.message}`,
       );
     }
 
-    // Tetap di halaman arsip agar notifikasi berhasil diaktifkan muncul.
+    if (!restoredProject) {
+      console.error(
+        "Proyek tidak berhasil dipulihkan. Tidak ada baris yang diperbarui:",
+        { projectId },
+      );
+
+      throw new Error(
+        "Proyek tidak berhasil dipulihkan. Status arsip mungkin sudah berubah atau izin akses tidak mencukupi.",
+      );
+    }
+
+    // Tetap di halaman arsip agar notifikasi berhasil muncul.
     redirect("/dashboard/projects/archive?restored=1");
   }
 

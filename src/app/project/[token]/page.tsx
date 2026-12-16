@@ -181,7 +181,6 @@ export default async function PublicProjectPage({
       project_type,
       description,
       pic,
-      start_date,
       deadline,
       progress,
       public_visibility,
@@ -204,36 +203,34 @@ export default async function PublicProjectPage({
   }
 
   // Token proyek sudah divalidasi sebelum Admin Client digunakan.
-const adminSupabase = createAdminClient();
+  const adminSupabase = createAdminClient();
 
-// Mengambil data proyek secara bersamaan.
-const [
-  milestonesResult,
-  tasksResult,
-  updatesResult,
-  publicFilesResult,
-  allTasksResult,
-] = await Promise.all([
-   
-      supabase
-        .from("milestones")
-        .select(
-          `
+  // Mengambil data proyek secara bersamaan.
+  const [
+    milestonesResult,
+    tasksResult,
+    updatesResult,
+    publicFilesResult,
+    allTasksResult,
+  ] = await Promise.all([
+    supabase
+      .from("milestones")
+      .select(
+        `
         id,
         name,
         description,
-        due_date,
         status,
         client_visible
       `,
-        )
-        .eq("project_id", project.id)
-        .eq("client_visible", true)
-        .order("sort_order", { ascending: true }),
-      supabase
-        .from("tasks")
-        .select(
-          `
+      )
+      .eq("project_id", project.id)
+      .eq("client_visible", true)
+      .order("sort_order", { ascending: true }),
+    supabase
+      .from("tasks")
+      .select(
+        `
         id,
         title,
         description,
@@ -243,15 +240,15 @@ const [
         client_visible,
         milestones ( name )
       `,
-        )
-        .eq("project_id", project.id)
-        .eq("client_visible", true)
-        .order("deadline", { ascending: true }),
-      supabase
+      )
+      .eq("project_id", project.id)
+      .eq("client_visible", true)
+      .order("deadline", { ascending: true }),
+    supabase
 
-        .from("project_updates")
-        .select(
-          `
+      .from("project_updates")
+      .select(
+        `
     id,
     title,
     content,
@@ -259,18 +256,15 @@ const [
     client_visible,
     created_at
   `,
-        )
-        .eq("project_id", project.id)
-        .eq("client_visible", true)
-        .order("created_at", { ascending: false }),
-      supabase.rpc("get_public_project_files", {
-        p_token: token,
-      }),
-      adminSupabase
-        .from("tasks")
-        .select("status")
-        .eq("project_id", project.id),
-    ]);
+      )
+      .eq("project_id", project.id)
+      .eq("client_visible", true)
+      .order("created_at", { ascending: false }),
+    supabase.rpc("get_public_project_files", {
+      p_token: token,
+    }),
+    adminSupabase.from("tasks").select("status").eq("project_id", project.id),
+  ]);
 
   const { data: milestones, error: milestonesError } = milestonesResult;
   if (milestonesError) {
@@ -500,16 +494,12 @@ const [
       const status = task.status?.trim().toLowerCase();
 
       return (
-        status === "completed" ||
-        status === "selesai" ||
-        status === "done"
+        status === "completed" || status === "selesai" || status === "done"
       );
     }).length ?? 0;
 
   const progress =
-    totalTasks > 0
-      ? Math.round((completedTasks / totalTasks) * 100)
-      : 0;
+    totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
   // MEMERIKSA KETERLAMBATAN
   const isOverdue =
@@ -540,59 +530,36 @@ const [
       <main className="mx-auto max-w-7xl px-5 py-7 sm:px-8 sm:py-9 lg:px-10">
         {/* PROJECT HERO */}
         <section className="mb-6 overflow-hidden rounded-2xl bg-[#1f1e30] p-5 text-white shadow-sm sm:p-8">
-          <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
+          <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
             <div className="min-w-0 flex-1">
-              <div className="mb-4 flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-[#B7FE1A] px-3 py-1 text-xs font-semibold text-[#1f1e30]">
-                  {projectStatus?.name || "Proyek"}
-                </span>
-                {isOverdue && (
+              {isOverdue && (
+                <div className="mb-4">
                   <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-medium text-white">
                     Terlambat
                   </span>
-                )}
-              </div>
+                </div>
+              )}
               <p className="mb-2 text-xs font-medium uppercase tracking-[0.16em] text-white/55">
                 Monitoring Proyek
               </p>
               <h1 className="max-w-4xl break-words text-2xl font-semibold leading-tight tracking-tight sm:text-3xl lg:text-4xl">
                 {project.project_name}
               </h1>
-              <p className="mt-3 text-sm text-white/65">
-                {client?.company_name || "Proyek Klien"}
-                {client?.contact_person ? ` · ${client.contact_person}` : ""}
-              </p>
             </div>
 
-            <div className="grid shrink-0 grid-cols-2 gap-3 lg:min-w-[310px]">
-              <div className="rounded-xl border border-white/10 bg-white/[0.06] p-4">
-                <div className="flex items-center gap-2 text-white/55">
-                  <span
-                    className="material-symbols-outlined text-[17px]"
-                    aria-hidden="true"
-                  >
-                    calendar_month
-                  </span>
-                  <p className="text-xs">Tanggal Mulai</p>
-                </div>
-                <p className="mt-2 text-sm font-semibold text-white">
-                  {formatDate(project.start_date)}
-                </p>
+            <div className="w-fit max-w-full shrink-0 self-start rounded-xl border border-white/10 bg-white/[0.06] px-4 py-3 lg:ml-auto">
+              <div className="flex items-center gap-2 text-white/55">
+                <span
+                  className="material-symbols-outlined text-[17px]"
+                  aria-hidden="true"
+                >
+                  calendar_month
+                </span>
+                <p className="text-xs">Tenggat Proyek</p>
               </div>
-              <div className="rounded-xl border border-white/10 bg-white/[0.06] p-4">
-                <div className="flex items-center gap-2 text-white/55">
-                  <span
-                    className="material-symbols-outlined text-[17px]"
-                    aria-hidden="true"
-                  >
-                    calendar_month
-                  </span>
-                  <p className="text-xs">Tenggat Proyek</p>
-                </div>
-                <p className="mt-2 text-sm font-semibold text-white">
-                  {formatDate(project.deadline)}
-                </p>
-              </div>
+              <p className="mt-2 text-sm font-semibold text-white">
+                {formatDate(project.deadline)}
+              </p>
             </div>
           </div>
 
@@ -753,7 +720,16 @@ const [
                               : "bg-[#F1F1EF] text-[#777777]"
                         }`}
                       >
-                        {isComplete ? "✓" : String(index + 1).padStart(2, "0")}
+                        {isComplete ? (
+                          <span
+                            className="material-symbols-outlined text-[18px] leading-none"
+                            aria-label="Selesai"
+                          >
+                            check
+                          </span>
+                        ) : (
+                          String(index + 1).padStart(2, "0")
+                        )}
                       </div>
                       {index !== milestones.length - 1 && (
                         <div className="mt-1 min-h-5 w-px flex-1 bg-[#EAEAEA]" />
@@ -773,9 +749,6 @@ const [
                         </div>
                         <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
                           <MilestoneStatusBadge status={milestone.status} />
-                          <span className="text-xs text-[#777777]">
-                            Deadline {formatDate(milestone.due_date)}
-                          </span>
                         </div>
                       </div>
                     </div>
@@ -932,18 +905,14 @@ const [
                   key={update.id}
                   className="rounded-xl border border-[#EEEEEE] bg-white p-4 sm:p-5"
                 >
-                  <h3 className="break-words text-sm font-semibold text-[#1f1e30] sm:text-base">
-                    {update.title}
-                  </h3>
-                  <time className="mt-1 inline-flex items-center gap-1.5 text-xs text-[#888888] sm:text-sm">
-                    <span
-                      className="material-symbols-outlined text-[16px]"
-                      aria-hidden="true"
-                    >
-                      calendar_today
-                    </span>
-                    {formatDate(update.created_at)}
-                  </time>
+                  <div className="flex items-start justify-between gap-4">
+                    <h3 className="min-w-0 break-words text-sm font-semibold text-[#1f1e30] sm:text-base">
+                      {update.title}
+                    </h3>
+                    <time className="shrink-0 whitespace-nowrap text-xs text-[#888888]">
+                      {formatDate(update.created_at)}
+                    </time>
+                  </div>
                   <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-[#555555]">
                     {update.content}
                   </p>
@@ -1043,27 +1012,6 @@ const [
             <EmptyState text="Belum ada berkas yang dibagikan kepada klien." />
           )}
         </section>
-
-        {/* FOOTER NOTE */}
-        <footer className="rounded-xl border border-[#DDF39A] bg-[#F1FFCC] p-4 sm:p-5">
-          <div className="flex items-start gap-3">
-            <span
-              className="material-symbols-outlined mt-0.5 text-[20px] text-[#557A00]"
-              aria-hidden="true"
-            >
-              info
-            </span>
-            <div>
-              <h3 className="text-sm font-semibold text-[#1f1e30]">
-                Informasi untuk Klien
-              </h3>
-              <p className="mt-1 text-sm leading-6 text-[#555555]">
-                Halaman ini menampilkan perkembangan proyek dan informasi yang
-                dibagikan oleh tim Enika kepada klien.
-              </p>
-            </div>
-          </div>
-        </footer>
       </main>
     </div>
   );
