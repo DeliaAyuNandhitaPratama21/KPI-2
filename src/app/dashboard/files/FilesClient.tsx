@@ -366,10 +366,7 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
           } else {
             groups.set(file.project_id, {
               projectId: file.project_id,
-              projectName:
-                role === "Staff"
-                  ? "Proyek terkait tugas"
-                  : project?.project_name || "Proyek tanpa nama",
+              projectName: project?.project_name || "Proyek tanpa nama",
               files: [file],
             });
           }
@@ -489,6 +486,7 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
     if (!visibilityTarget || updatingVisibilityId !== null) return;
 
     const file = visibilityTarget;
+    const projectName = getProject(file.projects)?.project_name;
 
     if (!canManageFile(file)) {
       setVisibilityError(
@@ -529,10 +527,12 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
       // ACTIVITY LOG (best-effort; kegagalan log tidak membatalkan update file)
       try {
         const { error: logError } = await createActivityLog({
-          action: "UPDATE_FILE_VISIBILITY",
+          action: newVisibility
+            ? "ENABLE_FILE_VISIBILITY"
+            : "DISABLE_FILE_VISIBILITY",
           description: newVisibility
-            ? `Menampilkan file "${file.file_name}" kepada klien`
-            : `Mengubah visibilitas file "${file.file_name}" menjadi internal`,
+            ? `Mengaktifkan visibilitas file "${file.file_name}" pada proyek "${projectName}".`
+            : `Menonaktifkan visibilitas file "${file.file_name}" pada proyek "${projectName}".`,
           projectId: file.project_id,
           metadata: {
             file_id: file.id,
@@ -596,10 +596,6 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
   async function confirmDelete() {
     if (!deleteTarget || deletingId) return;
 
-    // Periksa ulang izin sebelum operasi hapus.
-    // PM tidak boleh menghapus file yang diunggah Admin.
-    // Staff hanya boleh menghapus file yang diunggah sendiri.
-    // RLS pada tabel files dan Storage tetap menjadi pengamanan utama.
     if (!canDeleteFile(deleteTarget)) {
       setDeleteError(
         role === "Project Manager"
@@ -610,15 +606,15 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
     }
 
     const file = deleteTarget;
+    const projectName = getProject(file.projects)?.project_name;
+
     setDeletingId(file.id);
     setDeleteError("");
     setError("");
     setSuccess("");
 
     try {
-      // 1. HAPUS RECORD DATABASE TERLEBIH DAHULU.
-      // Ini mencegah record file tertinggal jika file Storage sudah terhapus
-      // tetapi penghapusan database gagal.
+      // HAPUS DATA FILE DARI DATABASE
       const { data: deletedFile, error: databaseError } = await supabase
         .from("files")
         .delete()
@@ -636,22 +632,23 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
         );
       }
 
-      // Database sudah terhapus. Hapus baris dari cache tanpa menunggu Storage.
+      // PERBARUI CACHE
       queryClient.setQueryData<FileRecord[]>(filesQueryKey, (current = []) =>
         current.filter((item) => item.id !== file.id),
       );
+
       setDeleteTarget(null);
 
-      // 2. HAPUS FILE FISIK DARI STORAGE.
+      // HAPUS FILE DARI STORAGE
       const { error: storageError } = await supabase.storage
         .from("project-files")
         .remove([file.storage_path]);
 
-      // 3. ACTIVITY LOG (best-effort).
+      // ACTIVITY LOG
       try {
         const { error: logError } = await createActivityLog({
           action: "DELETE_FILE",
-          description: `Menghapus file "${file.file_name}"`,
+          description: `Menghapus file "${file.file_name}" pada proyek "${projectName}".`,
           projectId: file.project_id,
           metadata: {
             file_id: file.id,
@@ -846,7 +843,7 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
                   >
                     <div className="flex min-w-0 items-center gap-4">
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#f1ffcc] text-[#1f1e30]">
-                        <FileIcon />
+                        <ProjectIcon />
                       </div>
                       <div className="min-w-0">
                         <h3 className="truncate text-sm font-semibold text-[#1f1e30]">
@@ -1052,7 +1049,7 @@ export default function FilesClient({ initialRole, userId }: FilesClientProps) {
         ) : (
           /* EMPTY STATE */
           <div className="flex min-h-[254px] flex-col items-center justify-center px-5 py-13 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#f1ffcc]">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#f1ffcc] text-[#1f1e30]">
               <FileIcon />
             </div>
 
@@ -1331,28 +1328,22 @@ function VisibilityBadge({ clientVisible }: { clientVisible: boolean }) {
   );
 }
 
+// IKON PROYEK
+function ProjectIcon() {
+  return (
+    <span className="material-symbols-outlined text-[26px]" aria-hidden="true">
+      business
+    </span>
+  );
+}
+
 // IKON FILE
 function FileIcon() {
   return (
-    <span
-      className="material-symbols-outlined inline-flex items-center justify-center"
-      aria-hidden="true"
-      style={{
-        fontSize: "22px",
-        fontWeight: 400,
-        fontStyle: "normal",
-        lineHeight: 1,
-        letterSpacing: "normal",
-        textTransform: "none",
-        whiteSpace: "nowrap",
-        wordWrap: "normal",
-        direction: "ltr",
-        fontFeatureSettings: '"liga"',
-        WebkitFontSmoothing: "antialiased",
-        color: "#1f1e30",
-      }}
-    >
+    <span className="material-symbols-outlined text-[26px]" aria-hidden="true">
       folder
     </span>
   );
 }
+
+

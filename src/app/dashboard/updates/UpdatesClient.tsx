@@ -336,6 +336,45 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
         ),
       );
 
+      // Catat perubahan visibilitas setelah perubahan database berhasil.
+      // Kegagalan pencatatan log tidak membatalkan perubahan visibilitas.
+      try {
+        const projectName =
+          item.projects?.project_name ?? "Proyek tanpa nama";
+
+        const { error: logError } = await supabase.rpc("create_activity_log", {
+          p_action: newVisibility
+            ? "ENABLE_PROJECT_UPDATE_VISIBILITY"
+            : "DISABLE_PROJECT_UPDATE_VISIBILITY",
+          p_description: newVisibility
+            ? `Mengaktifkan visibilitas update proyek "${item.title}" pada proyek "${projectName}".`
+            : `Menonaktifkan visibilitas update proyek "${item.title}" pada proyek "${projectName}".`,
+          p_project_id: Number(item.project_id),
+          p_metadata: {
+            update_id: item.id,
+            update_title: item.title,
+            project_id: item.project_id,
+            project_name: item.projects?.project_name ?? null,
+            old_client_visible: Boolean(item.client_visible),
+            new_client_visible: newVisibility,
+          },
+        });
+
+        if (logError) {
+          console.error("Gagal mencatat perubahan visibilitas update proyek:", {
+            message: logError.message,
+            details: logError.details,
+            hint: logError.hint,
+            code: logError.code,
+          });
+        }
+      } catch (logError) {
+        console.error(
+          "Kesalahan saat mencatat perubahan visibilitas update proyek:",
+          logError,
+        );
+      }
+
       setVisibilityTarget(null);
       setPendingSuccessMessage(
         newVisibility
@@ -393,6 +432,34 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
             : "Gagal menghapus pembaruan: data tidak ditemukan atau akses ditolak.",
         );
         return;
+      }
+
+      // Catat aktivitas melalui RPC menggunakan client Supabase yang sama.
+      // RPC menjalankan create_activity_log() dengan session Admin yang aktif.
+      try {
+        const { error: logError } = await supabase.rpc("create_activity_log", {
+          p_action: "DELETE_PROJECT_UPDATE",
+          p_description: `Menghapus update proyek "${target.title}" pada proyek "${target.projects?.project_name ?? ""}".`,
+          p_project_id: Number(target.project_id),
+          p_metadata: {
+            update_id: target.id,
+            title: target.title,
+            project_name: target.projects?.project_name ?? null,
+          },
+        });
+
+        if (logError) {
+          console.error("Gagal mencatat DELETE_PROJECT_UPDATE:", {
+            message: logError.message,
+            details: logError.details,
+            hint: logError.hint,
+            code: logError.code,
+          });
+        } else {
+          console.info("Activity log DELETE_PROJECT_UPDATE berhasil dicatat.");
+        }
+      } catch (logError) {
+        console.error("Kesalahan saat mencatat DELETE_PROJECT_UPDATE:", logError);
       }
 
       // Hilangkan update dari daftar, lalu tampilkan notifikasi setelah scroll ke atas.
@@ -523,7 +590,7 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
                   >
                     <div className="flex min-w-0 items-center gap-4">
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#f1ffcc] text-[#1f1e30]">
-                        <UpdateIcon />
+                        <ProjectIcon />
                       </div>
 
                       <div className="min-w-0">
@@ -699,8 +766,8 @@ export default function UpdatesClient({ updates, users, search, role }: Props) {
           </div>
         ) : (
           <div className="flex min-h-[254px] flex-col items-center justify-center px-5 py-13 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#f1ffcc]">
-              <UpdateIcon />
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#f1ffcc] text-[#1f1e30]">
+              <UpdateEmptyIcon />
             </div>
 
             <h3 className="mt-4 text-sm font-semibold text-[#1f1e30]">
@@ -965,27 +1032,19 @@ function VisibilityToggle({
   );
 }
 
-// UPDATE ICON
-function UpdateIcon() {
+// IKON PROYEK
+function ProjectIcon() {
   return (
-    <span
-      className="material-symbols-outlined inline-flex items-center justify-center"
-      aria-hidden="true"
-      style={{
-        fontSize: "22px",
-        fontWeight: 400,
-        fontStyle: "normal",
-        lineHeight: 1,
-        letterSpacing: "normal",
-        textTransform: "none",
-        whiteSpace: "nowrap",
-        wordWrap: "normal",
-        direction: "ltr",
-        fontFeatureSettings: '"liga"',
-        WebkitFontSmoothing: "antialiased",
-        color: "#1f1e30",
-      }}
-    >
+    <span className="material-symbols-outlined text-[26px]" aria-hidden="true">
+      business
+    </span>
+  );
+}
+
+// IKON KETIKA BELUM ADA UPDATE PROYEK
+function UpdateEmptyIcon() {
+  return (
+    <span className="material-symbols-outlined text-[26px]" aria-hidden="true">
       edit_note
     </span>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { SelectHTMLAttributes } from "react";
 import { useRouter } from "next/navigation";
@@ -110,6 +110,7 @@ export default function AddProjectUpdatePage() {
 
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [error, setError] = useState("");
 
   // MEMUAT PROYEK DAN MEMERIKSA HAK AKSES ADMIN/PM
@@ -201,7 +202,10 @@ export default function AddProjectUpdatePage() {
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    if (saving || loadingProjects) return;
+    // Ref dikunci secara sinkron agar klik ganda tidak mengirim INSERT kedua.
+    if (savingRef.current || saving || loadingProjects) return;
+    savingRef.current = true;
+    setSaving(true);
 
     setError("");
 
@@ -225,8 +229,6 @@ export default function AddProjectUpdatePage() {
       setError("Isi pembaruan wajib diisi.");
       return;
     }
-
-    setSaving(true);
 
     try {
       // VERIFIKASI KEMBALI PENGGUNA
@@ -320,7 +322,7 @@ export default function AddProjectUpdatePage() {
       try {
         const { error: logError } = await createActivityLog({
           action: "CREATE_PROJECT_UPDATE",
-          description: `Membuat pembaruan proyek "${insertedUpdate.title}".`,
+          description: `Menambahkan update proyek "${insertedUpdate.title}" pada proyek "${selectedProject.project_name}".`,
           projectId: insertedUpdate.project_id,
           metadata: {
             update_id: insertedUpdate.id,
@@ -348,6 +350,7 @@ export default function AddProjectUpdatePage() {
           : "Terjadi kesalahan. Silakan coba kembali.",
       );
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }

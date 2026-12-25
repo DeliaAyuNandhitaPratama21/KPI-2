@@ -1,17 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "../../../lib/supabase/client";
+import { createActivityLog } from "../../../lib/activity-log";
 
 // Toggle visibilitas proyek pada tabel daftar proyek.
 export function ProjectVisibilityToggle({
   projectId,
+  projectName,
+  actorName,
   initialVisibility,
   canManage,
 }: {
   projectId: number | string;
+  projectName: string;
+  actorName: string;
   initialVisibility: boolean;
   canManage: boolean;
 }) {
@@ -49,6 +55,32 @@ export function ProjectVisibilityToggle({
       if (error || !data) {
         console.error("Gagal mengubah visibilitas proyek:", error);
         return;
+      }
+
+      // Catat perubahan visibilitas setelah update database berhasil.
+      // Activity log bersifat best-effort: kegagalan log tidak membatalkan perubahan.
+      try {
+        const { error: logError } = await createActivityLog({
+          action: nextVisibility
+            ? "ENABLE_PROJECT_VISIBILITY"
+            : "DISABLE_PROJECT_VISIBILITY",
+          description: nextVisibility
+            ? `Mengaktifkan visibilitas proyek "${projectName}" kepada klien.`
+            : `Menonaktifkan visibilitas proyek "${projectName}" dari klien.`,
+          projectId: Number(projectId),
+          metadata: {
+            project_id: projectId,
+            project_name: projectName,
+            old_public_visibility: visibility,
+            new_public_visibility: nextVisibility,
+          },
+        });
+
+        if (logError) {
+          console.error("Gagal mencatat log visibilitas proyek:", logError);
+        }
+      } catch (logError) {
+        console.error("Gagal mencatat log visibilitas proyek:", logError);
       }
 
       setVisibility(nextVisibility);
@@ -402,11 +434,13 @@ export default function ProjectActions({
   canDelete,
   canArchive,
 }: ProjectActionsProps) {
+  const queryClient = useQueryClient();
 
   const [deleting, setDeleting] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [dialogAction, setDialogAction] = useState<DialogAction>(null);
   const [errorMessage, setErrorMessage] = useState("");
+
   const isProcessing = deleting || archiving;
   const isArchive = dialogAction === "archive";
 
@@ -425,45 +459,94 @@ export default function ProjectActions({
     try {
       const supabase = createClient();
 
-      const { data: archivedProject, error } = await supabase
-        .from("projects")
-        .update({
-          is_archived: true,
-          archived_by_client: false,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", projectId)
-        .eq("is_archived", false)
-        .select("id")
-        .maybeSingle();
+      const { error } = await supabase.rpc("archive_project_with_validation", {
+        p_project_id: Number(projectId),
+      });
 
       if (error) {
-        console.error("Gagal mengarsipkan proyek:", error);
-        setErrorMessage(`Gagal mengarsipkan proyek: ${error.message}`);
+        const message = error.message?.toLowerCase() ?? "";
+
+        if (message.includes("hanya admin")) {
+          setErrorMessage("Hanya Admin yang dapat mengarsipkan proyek.");
+        } else if (message.includes("task")) {
+          setErrorMessage(
+            "Masih ada task yang belum selesai. Selesaikan seluruh task terlebih dahulu.",
+          );
+        } else if (message.includes("milestone")) {
+          setErrorMessage(
+            "Masih ada milestone yang belum selesai. Selesaikan seluruh milestone terlebih dahulu.",
+          );
+        } else if (message.includes("laporan")) {
+          setErrorMessage(
+            "Masih ada laporan yang belum disetujui. Selesaikan review terlebih dahulu.",
+          );
+        } else if (message.includes("belum selesai")) {
+          setErrorMessage(
+            "Proyek belum selesai. Selesaikan proyek terlebih dahulu.",
+          );
+        } else if (message.includes("sudah diarsipkan")) {
+          setErrorMessage("Proyek sudah diarsipkan.");
+        } else if (message.includes("tidak ditemukan")) {
+          setErrorMessage("Proyek tidak ditemukan.");
+        } else {
+          setErrorMessage("Proyek gagal diarsipkan. Silakan coba lagi.");
+        }
+
+        if (error.code !== "P0001" && error.code !== "42501") {
+          console.error("Gagal mengarsipkan proyek:", error);
+        }
+
         return;
       }
 
-      if (!archivedProject) {
-        setErrorMessage(
-          "Proyek tidak ditemukan atau kamu tidak memiliki izin untuk mengarsipkannya.",
-        );
-        return;
+      // Catat aktivitas pengarsipan dari frontend.
+      // Project ID tetap valid karena proyek hanya diarsipkan, bukan dihapus.
+      try {
+        const { error: logError } = await createActivityLog({
+          action: "ARCHIVE_PROJECT",
+          description: `Mengarsipkan proyek "${projectName}" beserta seluruh data terkait.`,
+          projectId: Number(projectId),
+          metadata: {
+            project_id: projectId,
+            project_name: projectName,
+            old_is_archived: false,
+            new_is_archived: true,
+          },
+        });
+
+        if (logError) {
+          console.error("Gagal mencatat aktivitas arsip proyek:", logError);
+        }
+      } catch (logError) {
+        console.error("Gagal mencatat aktivitas arsip proyek:", logError);
       }
+
+      // Perbarui cache Files setelah proyek berhasil diarsipkan
+      queryClient.setQueriesData<
+        Array<{ project_id?: number | string | null }>
+      >({ queryKey: ["files"] }, (current) => {
+        if (!current) return current;
+
+        return current.filter(
+          (file) => String(file.project_id) !== String(projectId),
+        );
+      });
+
+      void queryClient.invalidateQueries({
+        queryKey: ["files"],
+      });
 
       setDialogAction(null);
+
       window.dispatchEvent(
         new CustomEvent("project-action-success", {
-          detail: { message: "Proyek berhasil diarsipkan." },
+          detail: {
+            message: "Proyek berhasil diarsipkan.",
+          },
         }),
       );
-    } catch (error) {
-      console.error("Terjadi kesalahan saat mengarsipkan proyek:", error);
-
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Terjadi kesalahan saat mengarsipkan proyek.",
-      );
+    } catch {
+      setErrorMessage("Terjadi kesalahan saat mengarsipkan proyek.");
     } finally {
       setArchiving(false);
     }
@@ -486,16 +569,28 @@ export default function ProjectActions({
         .maybeSingle();
 
       if (error) {
-        console.error("Gagal menghapus proyek:", {
-          message: error.message,
-          code: error.code,
-          details: error.details,
-          hint: error.hint,
-        });
+        const databaseMessage = error.message?.trim() || "";
+        const normalizedMessage = databaseMessage.toLowerCase();
 
-        setErrorMessage(
-          `${error.message}${error.details ? ` Detail: ${error.details}` : ""}`,
-        );
+        if (normalizedMessage.includes("hanya admin") || normalizedMessage.includes("project manager")) {
+          setErrorMessage("Hanya Admin dan Project Manager yang dapat menghapus proyek.");
+        } else if (error.code === "P0001") {
+          setErrorMessage(databaseMessage || "Proyek tidak dapat dihapus karena masih memiliki data terkait.");
+        } else {
+          setErrorMessage("Proyek gagal dihapus. Silakan coba lagi.");
+        }
+
+        // P0001 merupakan exception validasi yang memang ditangani aplikasi.
+        // Error teknis lainnya tetap dicatat di console.
+        if (error.code !== "P0001") {
+          console.error("Gagal menghapus proyek:", {
+            message: error.message,
+            code: error.code,
+            details: error.details,
+            hint: error.hint,
+          });
+        }
+
         return;
       }
 
@@ -506,22 +601,41 @@ export default function ProjectActions({
         return;
       }
 
-      // Riwayat penghapusan dicatat otomatis oleh trigger database.
-      // Komponen notifikasi akan memperbarui daftar, scroll ke atas,
-      // lalu menampilkan notifikasi setelah scroll selesai.
+      // Activity log bersifat best-effort, sama seperti pencatatan pada Klien.
+      // Kegagalan mencatat log tidak membatalkan penghapusan proyek.
+      try {
+        const { error: logError } = await createActivityLog({
+          action: "DELETE_PROJECT",
+          description: `Menghapus proyek "${deletedProject.project_name}".`,
+          projectId: null,
+          metadata: {
+            project_id: deletedProject.id,
+            project_name: deletedProject.project_name,
+            client_id: deletedProject.client_id,
+          },
+        });
+
+        if (logError) {
+          console.error("Gagal mencatat activity log:", logError);
+        }
+      } catch (logError) {
+        console.error("Gagal mencatat activity log:", logError);
+      }
+
       setDialogAction(null);
+
       window.dispatchEvent(
         new CustomEvent("project-delete-success", {
-          detail: { message: "Proyek berhasil dihapus." },
+          detail: {
+            message: "Proyek berhasil dihapus.",
+          },
         }),
       );
     } catch (error) {
       console.error("Terjadi kesalahan saat menghapus proyek:", error);
 
       setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Terjadi kesalahan saat menghapus proyek.",
+        "Terjadi kesalahan saat menghapus proyek. Silakan coba lagi.",
       );
     } finally {
       setDeleting(false);
@@ -564,12 +678,6 @@ export default function ProjectActions({
             </button>
           )}
         </div>
-
-        {!dialogAction && errorMessage && (
-          <p role="alert" className="max-w-xs text-xs text-red-700">
-            {errorMessage}
-          </p>
-        )}
       </div>
 
       {/* POPUP KONFIRMASI */}
@@ -658,8 +766,8 @@ export default function ProjectActions({
                     <span className="font-semibold text-[#1f1e30]">
                       {projectName}
                     </span>
-                    ? Proyek akan dipindahkan ke Arsip Proyek dan seluruh
-                    datanya tetap tersimpan.
+                    ? Proyek tidak lagi ditampilkan dalam daftar aktif dan dapat
+                    dipulihkan kembali.
                   </>
                 ) : (
                   <>
@@ -667,8 +775,9 @@ export default function ProjectActions({
                     <span className="font-semibold text-[#1f1e30]">
                       {projectName}
                     </span>
-                    ? Proyek yang dihapus tidak dapat dipulihkan, tetapi data
-                    klien tetap aman.
+                    ? Proyek hanya dapat dihapus jika seluruh task dan
+                    milestone berstatus Belum Dimulai atau seluruhnya Selesai.
+                    Data klien tetap aman.
                   </>
                 )}
               </p>

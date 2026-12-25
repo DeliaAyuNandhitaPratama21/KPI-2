@@ -1,3 +1,4 @@
+
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
@@ -19,10 +20,6 @@ type User = {
   role: string;
 };
 
-type ProjectStatus = {
-  id: string;
-  name: string;
-};
 
 type Project = {
   client_id: string;
@@ -30,13 +27,9 @@ type Project = {
   project_type: string | null;
   description: string | null;
   pic_id: string | null;
-  start_date: string | null;
-  deadline: string | null;
-  status_id: string | number | null;
   progress: number;
   public_token: string | null;
   public_visibility: boolean;
-  status_manual: boolean;
 };
 
 const TEXT = {
@@ -54,8 +47,6 @@ const TEXT = {
 const fieldClass = "flex flex-col gap-2";
 const formClass =
   "flex max-w-5xl flex-col gap-6 rounded-2xl border border-[#EEEEEE] bg-white p-5 shadow-[0_2px_10px_rgba(31,30,48,0.04)] sm:p-8";
-
-const dateInputClass = `${TEXT.input} !pr-4 cursor-pointer [color-scheme:light] [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-100 [&::-webkit-calendar-picker-indicator]:brightness-0`;
 
 function BackLink() {
   return (
@@ -130,7 +121,6 @@ export default function EditProjectPage() {
   const [clients, setClients] = useState<Client[]>([]);
   const [projectManagers, setProjectManagers] = useState<User[]>([]);
   const [staffUsers, setStaffUsers] = useState<User[]>([]);
-  const [statuses, setStatuses] = useState<ProjectStatus[]>([]);
 
   const [clientId, setClientId] = useState("");
   const [projectName, setProjectName] = useState("");
@@ -138,13 +128,10 @@ export default function EditProjectPage() {
   const [description, setDescription] = useState("");
   const [picId, setPicId] = useState("");
   const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>([]);
-  const [startDate, setStartDate] = useState("");
-  const [deadline, setDeadline] = useState("");
-  const [statusId, setStatusId] = useState("");
-  const [statusManual, setStatusManual] = useState(false);
 
   const [publicToken, setPublicToken] = useState("");
   const [publicVisibility, setPublicVisibility] = useState(true);
+
   const [initialValues, setInitialValues] = useState<{
     clientId: string;
     projectName: string;
@@ -152,10 +139,6 @@ export default function EditProjectPage() {
     description: string;
     picId: string;
     selectedStaffIds: string[];
-    startDate: string;
-    deadline: string;
-    statusId: string;
-    statusManual: boolean;
     publicVisibility: boolean;
   } | null>(null);
 
@@ -256,13 +239,12 @@ export default function EditProjectPage() {
           clientsResult,
           managersResult,
           staffResult,
-          statusesResult,
           membersResult,
         ] = await Promise.all([
           supabase
             .from("projects")
             .select(
-              "client_id, project_name, project_type, description, pic_id, pic, start_date, deadline, status_id, status_manual, progress, public_token, public_visibility",
+              "client_id, project_name, project_type, description, pic_id, pic, progress, public_token, public_visibility",
             )
             .eq("id", projectId)
             .single(),
@@ -285,10 +267,6 @@ export default function EditProjectPage() {
             .eq("role", "Staff")
             .order("created_at", { ascending: true }),
 
-          supabase
-            .from("project_statuses")
-            .select("id, name")
-            .order("sort_order"),
 
           supabase
             .from("project_members")
@@ -303,7 +281,6 @@ export default function EditProjectPage() {
         if (clientsResult.error) throw new Error(clientsResult.error.message);
         if (managersResult.error) throw new Error(managersResult.error.message);
         if (staffResult.error) throw new Error(staffResult.error.message);
-        if (statusesResult.error) throw new Error(statusesResult.error.message);
         if (membersResult.error) throw new Error(membersResult.error.message);
 
         const project = projectResult.data as Project;
@@ -319,25 +296,22 @@ export default function EditProjectPage() {
         setClients(clientsResult.data || []);
         setProjectManagers(managersResult.data || []);
         setStaffUsers(staffResult.data || []);
-        setStatuses(statusesResult.data || []);
 
         setClientId(String(project.client_id || ""));
         setProjectName(project.project_name || "");
         setProjectType(project.project_type || "");
         setDescription(project.description || "");
         setPicId(project.pic_id || "");
+
         // Urutan anggota mengikuti waktu pertama kali ditambahkan ke proyek.
         const loadedStaffIds = (membersResult.data || []).map(
           (member) => member.user_id,
         );
 
         setSelectedStaffIds(loadedStaffIds);
-        setStartDate(project.start_date || "");
-        setDeadline(project.deadline || "");
-        setStatusId(project.status_id == null ? "" : String(project.status_id));
-        setStatusManual(project.status_manual ?? false);
         setPublicToken(project.public_token || "");
         setPublicVisibility(project.public_visibility ?? true);
+
         setInitialValues({
           clientId: String(project.client_id || ""),
           projectName: project.project_name || "",
@@ -345,10 +319,6 @@ export default function EditProjectPage() {
           description: project.description || "",
           picId: project.pic_id || "",
           selectedStaffIds: [...loadedStaffIds],
-          startDate: project.start_date || "",
-          deadline: project.deadline || "",
-          statusId: project.status_id == null ? "" : String(project.status_id),
-          statusManual: project.status_manual ?? false,
           publicVisibility: project.public_visibility ?? true,
         });
       } catch (err) {
@@ -392,9 +362,6 @@ export default function EditProjectPage() {
       (userRole === "Admin" && picId !== initialValues.picId) ||
       JSON.stringify([...selectedStaffIds].sort()) !==
         JSON.stringify(initialValues.selectedStaffIds) ||
-      startDate !== initialValues.startDate ||
-      deadline !== initialValues.deadline ||
-      statusId !== initialValues.statusId ||
       publicVisibility !== initialValues.publicVisibility);
 
   // UPDATE PROJECT
@@ -409,16 +376,6 @@ export default function EditProjectPage() {
     try {
       if (!clientId) throw new Error("Silakan pilih klien.");
       if (!projectName.trim()) throw new Error("Nama proyek wajib diisi.");
-      if (!statusId) throw new Error("Silakan pilih status proyek.");
-
-      if (!statuses.some((status) => String(status.id) === statusId)) {
-        throw new Error("Status proyek tidak valid.");
-      }
-
-      if (startDate && deadline && deadline < startDate) {
-        throw new Error("Tenggat waktu tidak boleh sebelum tanggal mulai.");
-      }
-
       if (
         selectedStaffIds.some(
           (id) => !staffUsers.some((staff) => staff.id === id),
@@ -440,16 +397,6 @@ export default function EditProjectPage() {
 
         if (!clientId) throw new Error("Silakan pilih klien.");
         if (!projectName.trim()) throw new Error("Nama proyek wajib diisi.");
-        if (!statusId) throw new Error("Silakan pilih status proyek.");
-
-        if (!statuses.some((status) => String(status.id) === statusId)) {
-          throw new Error("Status proyek tidak valid.");
-        }
-
-        if (startDate && deadline && deadline < startDate) {
-          throw new Error("Tenggat waktu tidak boleh sebelum tanggal mulai.");
-        }
-
         const { data, error: updateError } = await supabase
           .from("projects")
           .update({
@@ -458,17 +405,10 @@ export default function EditProjectPage() {
             project_type: projectType || null,
             description: description.trim() || null,
             pic_id: picId,
-            // Penugasan Staff proyek sekarang sepenuhnya menggunakan project_members.
+
+            // Penugasan Staff proyek menggunakan project_members.
             pic: null,
-            start_date: startDate || null,
-            deadline: deadline || null,
-            status_id: Number(statusId),
-            // Status selain Berjalan dipertahankan secara manual.
-            // Memilih Berjalan mengaktifkan kembali otomatisasi berdasarkan task.
-            status_manual:
-              statusId !== initialValues?.statusId
-                ? statusId !== "2"
-                : statusManual,
+
             public_visibility: publicVisibility,
             updated_at: new Date().toISOString(),
           })
@@ -483,15 +423,39 @@ export default function EditProjectPage() {
             "Proyek tidak ditemukan atau Anda tidak memiliki izin untuk mengubahnya.",
           );
         }
+
+        // Catat perubahan proyek setelah pembaruan berhasil.
+        try {
+          const { error: logError } = await createActivityLog({
+            action: "UPDATE_PROJECT",
+            description: `Mengedit data proyek "${projectName.trim()}".`,
+            projectId,
+            metadata: {
+              project_name: projectName.trim(),
+              client_id: clientId,
+              project_type: projectType || null,
+              pic_id: picId,
+              public_visibility: publicVisibility,
+            },
+          });
+
+          if (logError) {
+            console.error("Gagal mencatat aktivitas perubahan proyek:", logError);
+          }
+        } catch (logError) {
+          console.error("Gagal mencatat aktivitas perubahan proyek:", logError);
+        }
       }
 
       // Sinkronkan keanggotaan untuk Admin maupun PM.
       // Tambahkan anggota baru terlebih dahulu agar anggota lama tidak hilang
       // jika proses penambahan gagal.
       const previousStaffIds = initialValues?.selectedStaffIds ?? [];
+
       const staffIdsToAdd = selectedStaffIds.filter(
         (id) => !previousStaffIds.includes(id),
       );
+
       const staffIdsToRemove = previousStaffIds.filter(
         (id) => !selectedStaffIds.includes(id),
       );
@@ -681,7 +645,12 @@ export default function EditProjectPage() {
             value={clientId}
             onChange={(e) => setClientId(e.target.value)}
             required
-            disabled={loading || saving || userRole === "Project Manager" || clients.length === 0}
+            disabled={
+              loading ||
+              saving ||
+              userRole === "Project Manager" ||
+              clients.length === 0
+            }
           >
             <option value="" disabled hidden>
               Pilih klien
@@ -808,6 +777,7 @@ export default function EditProjectPage() {
                 <div className="flex flex-col gap-3">
                   {orderedStaffUsers.map((staff) => {
                     const checked = selectedStaffIds.includes(staff.id);
+
                     return (
                       <label
                         key={staff.id}
@@ -839,87 +809,6 @@ export default function EditProjectPage() {
             </p>
           </div>
         )}
-
-        {/* TANGGAL */}
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          <div className={fieldClass}>
-            <label htmlFor="startDate" className={TEXT.label}>
-              Tanggal Mulai
-            </label>
-            <input
-              id="startDate"
-              type="date"
-              value={startDate}
-              onClick={(e) => {
-                if (!saving && "showPicker" in e.currentTarget) {
-                  try {
-                    e.currentTarget.showPicker();
-                  } catch {
-                    // Browser akan menggunakan date picker bawaannya.
-                  }
-                }
-              }}
-              onChange={(e) => {
-                setStartDate(e.target.value);
-                if (deadline && e.target.value && deadline < e.target.value) {
-                  setDeadline("");
-                }
-              }}
-              disabled={loading || saving || userRole === "Project Manager"}
-              className={dateInputClass}
-            />
-          </div>
-
-          <div className={fieldClass}>
-            <label htmlFor="deadline" className={TEXT.label}>
-              Tenggat Waktu
-            </label>
-            <input
-              id="deadline"
-              type="date"
-              value={deadline}
-              min={startDate || undefined}
-              onClick={(e) => {
-                if (!saving && "showPicker" in e.currentTarget) {
-                  try {
-                    e.currentTarget.showPicker();
-                  } catch {
-                    // Browser akan menggunakan date picker bawaannya.
-                  }
-                }
-              }}
-              onChange={(e) => setDeadline(e.target.value)}
-              disabled={loading || saving || userRole === "Project Manager"}
-              className={dateInputClass}
-            />
-          </div>
-        </div>
-
-        {/* STATUS PROYEK */}
-        <div className={fieldClass}>
-          <label htmlFor="status" className={TEXT.label}>
-            Status Proyek <span className="text-red-500">*</span>
-          </label>
-          <CustomSelect
-            id="status"
-            value={statusId}
-            onChange={(e) => setStatusId(e.target.value)}
-            required
-            disabled={loading || saving || userRole === "Project Manager" || statuses.length === 0}
-          >
-            <option value="" disabled hidden>
-              Pilih status proyek
-            </option>
-            {statuses.map((status) => (
-              <option key={status.id} value={status.id}>
-                {status.name}
-              </option>
-            ))}
-          </CustomSelect>
-          <p className="text-xs leading-5 text-[#999999]">
-            Pilih status yang menggambarkan kondisi proyek saat ini.
-          </p>
-        </div>
 
         {/* TAUTAN PEMANTAUAN KLIEN */}
         <section className="overflow-hidden rounded-2xl border border-[#EEEEEE] bg-white shadow-[0_2px_10px_rgba(31,30,48,0.04)]">
@@ -995,7 +884,12 @@ export default function EditProjectPage() {
                   <button
                     type="button"
                     onClick={openRegenerateConfirm}
-                    disabled={loading || regenerating || saving || userRole === "Project Manager"}
+                    disabled={
+                      loading ||
+                      regenerating ||
+                      saving ||
+                      userRole === "Project Manager"
+                    }
                     className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-red-500 bg-red-50 px-3 py-1.5 text-sm font-normal text-red-500 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {regenerating ? "Membuat Ulang..." : "Buat Ulang Token"}
@@ -1041,7 +935,12 @@ export default function EditProjectPage() {
                 <button
                   type="button"
                   onClick={openRegenerateConfirm}
-                  disabled={loading || regenerating || saving || userRole === "Project Manager"}
+                  disabled={
+                    loading ||
+                    regenerating ||
+                    saving ||
+                    userRole === "Project Manager"
+                  }
                   className={`${TEXT.primaryButton} mt-4`}
                 >
                   {regenerating ? "Membuat Tautan..." : "Buat Tautan Publik"}
@@ -1067,7 +966,6 @@ export default function EditProjectPage() {
               loading ||
               saving ||
               clients.length === 0 ||
-              statuses.length === 0 ||
               (userRole === "Admin" && !picId) ||
               !hasChanges
             }

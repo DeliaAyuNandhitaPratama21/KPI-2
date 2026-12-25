@@ -1,6 +1,8 @@
+
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireRole } from "../../../auth/role-guard";
+import { createClient } from "../../../../lib/supabase/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import PasswordInput, { SubmitButton } from "./password-input";
 
@@ -69,12 +71,16 @@ export default async function CreateUserPage({
       redirect("/dashboard/users/new?error=config");
     }
 
-    const adminSupabase = createSupabaseClient(supabaseUrl, serviceRoleKey, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    });
+    const adminSupabase = createSupabaseClient(
+      supabaseUrl,
+      serviceRoleKey,
+      {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+        },
+      }
+    );
 
     const { data: authData, error: authError } =
       await adminSupabase.auth.admin.createUser({
@@ -123,6 +129,35 @@ export default async function CreateUserPage({
       }
 
       redirect("/dashboard/users/new?error=create");
+    }
+
+    // =====================================
+    // CATAT ACTIVITY LOG
+    // =====================================
+
+    const supabase = await createClient();
+
+    const { error: logError } = await supabase.rpc(
+      "create_activity_log",
+      {
+        p_action: "CREATE_USER",
+
+        // Kalimat log bisa diedit di sini.
+        p_description: `Menambahkan pengguna baru bernama "${name}".`,
+
+        p_project_id: null,
+
+        p_metadata: {
+          user_id: authData.user.id,
+          name,
+          email,
+          role,
+        },
+      }
+    );
+
+    if (logError) {
+      console.error("CREATE USER ACTIVITY LOG ERROR:", logError);
     }
 
     redirect("/dashboard/users?created=1");

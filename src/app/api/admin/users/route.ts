@@ -1,3 +1,4 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "../../../../lib/supabase/server";
 import { createAdminClient } from "../../../../lib/supabase/admin";
@@ -10,9 +11,10 @@ export async function PUT(request: NextRequest) {
 
     const id = String(body.id ?? "").trim();
     const name = String(body.name ?? "").trim();
-    const email = String(body.email ?? "").trim();
+    const email = String(body.email ?? "").trim().toLowerCase();
     const role = String(body.role ?? "").trim();
 
+    // Validasi input
     if (!id || !name || !email || !role) {
       return NextResponse.json(
         { error: "ID, nama, email, dan role wajib diisi." },
@@ -27,8 +29,18 @@ export async function PUT(request: NextRequest) {
       );
     }
 
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!emailPattern.test(email)) {
+      return NextResponse.json(
+        { error: "Format email tidak valid." },
+        { status: 400 }
+      );
+    }
+
     // Memverifikasi pengguna yang sedang login
     const supabase = await createClient();
+
     const { data: authData, error: authError } =
       await supabase.auth.getUser();
 
@@ -42,11 +54,12 @@ export async function PUT(request: NextRequest) {
     const currentUserId = authData.user.id;
 
     // Memverifikasi role Admin
-    const { data: currentProfile, error: profileError } = await supabase
-      .from("users")
-      .select("role")
-      .eq("id", currentUserId)
-      .single();
+    const { data: currentProfile, error: profileError } =
+      await supabase
+        .from("users")
+        .select("role")
+        .eq("id", currentUserId)
+        .single();
 
     if (profileError || currentProfile?.role !== "Admin") {
       return NextResponse.json(
@@ -65,7 +78,7 @@ export async function PUT(request: NextRequest) {
 
     const admin = createAdminClient();
 
-    // Mengambil data user lama
+    // Mengambil data pengguna lama
     const { data: oldUser, error: oldUserError } = await admin
       .from("users")
       .select("id, name, email, role")
@@ -110,6 +123,8 @@ export async function PUT(request: NextRequest) {
       .single();
 
     if (dbUpdateError || !updatedUser) {
+      console.error("UPDATE USER DATABASE ERROR:", dbUpdateError);
+
       return NextResponse.json(
         {
           error:
@@ -120,27 +135,8 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    // Mencatat aktivitas
-    const { error: logError } = await admin
-      .from("activity_logs")
-      .insert({
-        user_id: currentUserId,
-        action: "UPDATE_USER_ROLE",
-        description: `Mengubah data user "${updatedUser.name || updatedUser.email}"`,
-        metadata: {
-          user_id: updatedUser.id,
-          old_name: oldUser.name,
-          new_name: updatedUser.name,
-          old_email: oldUser.email,
-          new_email: updatedUser.email,
-          old_role: oldUser.role,
-          new_role: updatedUser.role,
-        },
-      });
-
-    if (logError) {
-      console.error("Activity log error:", logError);
-    }
+    // Mengembalikan data pengguna yang berhasil diperbarui
+    // Activity log dicatat di halaman edit pengguna.
 
     return NextResponse.json({
       success: true,

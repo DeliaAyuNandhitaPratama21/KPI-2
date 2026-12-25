@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useState } from "react";
@@ -11,6 +12,7 @@ export default function PasswordInput({
   inputClass,
 }: PasswordInputProps) {
   const [showPassword, setShowPassword] = useState(false);
+  const { pending } = useFormStatus();
 
   return (
     <div className="relative">
@@ -23,15 +25,17 @@ export default function PasswordInput({
         autoComplete="new-password"
         placeholder="Masukan password"
         className={`${inputClass} pr-12`}
+        disabled={pending}
       />
 
       <button
         type="button"
+        disabled={pending}
         onClick={() => setShowPassword((prev) => !prev)}
         aria-label={
           showPassword ? "Sembunyikan password" : "Tampilkan password"
         }
-        className="absolute right-4 top-1/2 -translate-y-1/2 text-[#777777] transition-colors hover:text-[#1f1e30]"
+        className="absolute right-4 top-1/2 -translate-y-1/2 text-[#777777] transition-colors hover:text-[#1f1e30] disabled:cursor-not-allowed"
       >
         {showPassword ? (
           <svg

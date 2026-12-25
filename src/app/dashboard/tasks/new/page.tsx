@@ -1,7 +1,9 @@
+
 "use client";
 
 import {
   useEffect,
+  useRef,
   useState,
   type FormEvent,
   type SelectHTMLAttributes,
@@ -28,6 +30,33 @@ type User = {
   name: string;
   role: string;
 };
+
+type ScheduledTask = {
+  id: string | number;
+  title: string;
+  deadline: string;
+  assigned_to: string | null;
+  milestone_id: string | number | null;
+  assignee_name: string;
+  milestone_name: string;
+};
+
+function toDateKey(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatCalendarDate(value: string) {
+  if (!value) return "";
+  const [year, month, day] = value.split("-").map(Number);
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date(year, month - 1, day));
+}
 
 const TEXT = {
   label: "block text-sm font-medium text-[#1f1e30]",
@@ -119,18 +148,23 @@ export default function NewTaskPage() {
   const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [assignees, setAssignees] = useState<User[]>([]);
 
-
   const [projectId, setProjectId] = useState("");
   const [milestoneId, setMilestoneId] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [assignedToId, setAssignedToId] = useState("");
   const [deadline, setDeadline] = useState("");
+  const [scheduledTasks, setScheduledTasks] = useState<ScheduledTask[]>([]);
+  const [loadingScheduledTasks, setLoadingScheduledTasks] = useState(false);
+  const [calendarMonth, setCalendarMonth] = useState(
+    () => new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+  );
 
   const [loading, setLoading] = useState(true);
   const [loadingMilestones, setLoadingMilestones] = useState(false);
   const [loadingAssignees, setLoadingAssignees] = useState(false);
   const [saving, setSaving] = useState(false);
+  const submitLockRef = useRef(false);
   const [error, setError] = useState("");
 
   // MEMUAT DATA AWAL
@@ -167,7 +201,10 @@ export default function NewTaskPage() {
           return;
         }
 
-        if (profile.role !== "Admin" && profile.role !== "Project Manager") {
+        if (
+          profile.role !== "Admin" &&
+          profile.role !== "Project Manager"
+        ) {
           router.push("/dashboard/tasks");
           return;
         }
@@ -177,7 +214,8 @@ export default function NewTaskPage() {
           .select("id, project_name, pic_id")
           .eq("is_archived", false);
 
-        // Project Manager hanya dapat membuat tugas pada proyek yang menjadi tanggung jawabnya.
+        // Project Manager hanya dapat membuat tugas
+        // pada proyek yang menjadi tanggung jawabnya.
         if (profile.role === "Project Manager") {
           projectsQuery = projectsQuery.eq("pic_id", user.id);
         }
@@ -189,7 +227,9 @@ export default function NewTaskPage() {
         if (cancelled) return;
 
         if (projectsResult.error) {
-          setError(`Data proyek gagal dimuat: ${projectsResult.error.message}`);
+          setError(
+            `Data proyek gagal dimuat: ${projectsResult.error.message}`
+          );
           return;
         }
 
@@ -201,7 +241,7 @@ export default function NewTaskPage() {
           setError(
             loadError instanceof Error
               ? `Gagal memuat data: ${loadError.message}`
-              : "Terjadi kesalahan saat memuat data.",
+              : "Terjadi kesalahan saat memuat data."
           );
         }
       } finally {
@@ -231,7 +271,7 @@ export default function NewTaskPage() {
       }
 
       const selectedProject = projects.find(
-        (project) => String(project.id) === String(projectId),
+        (project) => String(project.id) === String(projectId)
       );
 
       if (!selectedProject) {
@@ -249,17 +289,20 @@ export default function NewTaskPage() {
 
         if (membersError) {
           throw new Error(
-            `Data anggota proyek gagal dimuat: ${membersError.message}`,
+            `Data anggota proyek gagal dimuat: ${membersError.message}`
           );
         }
 
-        const memberIds = (memberRows || []).map((member) => member.user_id);
+        const memberIds = (memberRows || []).map(
+          (member) => member.user_id
+        );
+
         const allowedUserIds = Array.from(
           new Set(
             [selectedProject.pic_id, ...memberIds].filter(
-              (id): id is string => Boolean(id),
-            ),
-          ),
+              (id): id is string => Boolean(id)
+            )
+          )
         );
 
         if (allowedUserIds.length === 0) {
@@ -276,7 +319,7 @@ export default function NewTaskPage() {
 
         if (usersError) {
           throw new Error(
-            `Data penanggung jawab gagal dimuat: ${usersError.message}`,
+            `Data penanggung jawab gagal dimuat: ${usersError.message}`
           );
         }
 
@@ -291,7 +334,7 @@ export default function NewTaskPage() {
           setError(
             loadError instanceof Error
               ? loadError.message
-              : "Terjadi kesalahan saat memuat anggota proyek.",
+              : "Terjadi kesalahan saat memuat anggota proyek."
           );
         }
       } finally {
@@ -344,7 +387,7 @@ export default function NewTaskPage() {
           setError(
             loadError instanceof Error
               ? `Data tahapan gagal dimuat: ${loadError.message}`
-              : "Terjadi kesalahan saat memuat tahapan proyek.",
+              : "Terjadi kesalahan saat memuat tahapan proyek."
           );
           setMilestones([]);
         }
@@ -362,13 +405,132 @@ export default function NewTaskPage() {
     };
   }, [projectId, supabase]);
 
+  // MEMUAT TUGAS YANG SUDAH MEMILIKI DEADLINE PADA PROYEK TERPILIH
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadScheduledTasks() {
+      setScheduledTasks([]);
+
+      if (!projectId) {
+        setLoadingScheduledTasks(false);
+        return;
+      }
+
+      setLoadingScheduledTasks(true);
+
+      try {
+        const { data: taskRows, error: tasksError } = await supabase
+          .from("tasks")
+          .select("id, title, deadline, assigned_to, milestone_id")
+          .eq("project_id", projectId)
+          .not("deadline", "is", null)
+          .order("deadline", { ascending: true });
+
+        if (tasksError) {
+          throw new Error(`Jadwal tugas gagal dimuat: ${tasksError.message}`);
+        }
+
+        const rows = taskRows || [];
+        const assigneeIds = Array.from(
+          new Set(
+            rows
+              .map((task) => task.assigned_to)
+              .filter((id): id is string => Boolean(id)),
+          ),
+        );
+
+        let userNames = new Map<string, string>();
+
+        if (assigneeIds.length > 0) {
+          const { data: userRows, error: userError } = await supabase
+            .from("users")
+            .select("id, name")
+            .in("id", assigneeIds);
+
+          if (userError) {
+            throw new Error(`Nama Staff gagal dimuat: ${userError.message}`);
+          }
+
+          userNames = new Map(
+            (userRows || []).map((user) => [user.id, user.name]),
+          );
+        }
+
+        if (cancelled) return;
+
+        setScheduledTasks(
+          rows.map((task) => ({
+            id: task.id,
+            title: task.title || "Tanpa judul",
+            deadline: String(task.deadline).slice(0, 10),
+            assigned_to: task.assigned_to,
+            milestone_id: task.milestone_id,
+            assignee_name: task.assigned_to
+              ? userNames.get(task.assigned_to) || "Staff tidak diketahui"
+              : "Belum ditentukan",
+            milestone_name:
+              milestones.find(
+                (milestone) =>
+                  String(milestone.id) === String(task.milestone_id),
+              )?.name || "Tanpa milestone",
+          })),
+        );
+      } catch (loadError) {
+        console.error("Load scheduled tasks error:", loadError);
+        if (!cancelled) {
+          setScheduledTasks([]);
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Terjadi kesalahan saat memuat jadwal tugas.",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadingScheduledTasks(false);
+      }
+    }
+
+    loadScheduledTasks();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, milestones, supabase]);
+
+  // DATA KALENDER
+  const calendarDays = (() => {
+    const year = calendarMonth.getFullYear();
+    const month = calendarMonth.getMonth();
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+    return [
+      ...Array.from({ length: firstDay }, () => null),
+      ...Array.from({ length: daysInMonth }, (_, index) => index + 1),
+    ];
+  })();
+
+  const tasksByDate = new Map<string, ScheduledTask[]>();
+  scheduledTasks.forEach((task) => {
+    const existing = tasksByDate.get(task.deadline) || [];
+    existing.push(task);
+    tasksByDate.set(task.deadline, existing);
+  });
+
+  const selectedDateTasks = deadline
+    ? tasksByDate.get(deadline) || []
+    : [];
+
   // GANTI PROYEK DAN RESET TAHAPAN
   function handleProjectChange(newProjectId: string) {
     setProjectId(newProjectId);
     setMilestoneId("");
     setAssignedToId("");
+    setDeadline("");
     setMilestones([]);
     setAssignees([]);
+    setScheduledTasks([]);
     setError("");
   }
 
@@ -376,7 +538,7 @@ export default function NewTaskPage() {
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    if (saving || loading) return;
+    if (submitLockRef.current || saving || loading) return;
 
     setError("");
 
@@ -400,16 +562,16 @@ export default function NewTaskPage() {
       !milestones.some(
         (milestone) =>
           String(milestone.id) === String(milestoneId) &&
-          String(milestone.project_id) === String(projectId),
+          String(milestone.project_id) === String(projectId)
       )
     ) {
       setError("Tahapan yang dipilih tidak sesuai dengan proyek.");
       return;
     }
 
-    // VALIDASI PENANGGUNG JAWAB: setiap tugas hanya memiliki satu Staff.
+    // VALIDASI PENANGGUNG JAWAB
     const selectedAssignee = assignees.find(
-      (user) => user.id === assignedToId,
+      (user) => user.id === assignedToId
     );
 
     if (!selectedAssignee) {
@@ -422,10 +584,14 @@ export default function NewTaskPage() {
       return;
     }
 
+    // Kunci sinkron mencegah submit kedua sebelum React selesai render ulang.
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setSaving(true);
 
     try {
-      // RPC menyimpan tugas dan seluruh penanggung jawab dalam satu transaksi.
+      // RPC menyimpan tugas dan seluruh penanggung jawab
+      // dalam satu transaksi.
       // assigned_to tetap diisi Staff pertama untuk kompatibilitas data lama.
       const { data: taskData, error: taskError } = await supabase.rpc(
         "create_task_with_assignees",
@@ -435,11 +601,11 @@ export default function NewTaskPage() {
           p_title: title.trim(),
           p_description: description.trim() || null,
           p_assignee_ids: [assignedToId],
-          p_priority: "Medium", // Nilai bawaan untuk kompatibilitas database; tidak dipilih pengguna.
+          p_priority: "Medium",
           p_status: "Pending",
           p_deadline: deadline || null,
           p_client_visible: false,
-        },
+        }
       );
 
       if (taskError) {
@@ -463,33 +629,39 @@ export default function NewTaskPage() {
         return;
       }
 
-      // ACTIVITY LOG
-      // Kegagalan activity log tidak membatalkan penyimpanan tugas.
+      // Catat aktivitas pembuatan tugas melalui frontend.
       try {
+        const taskTitle = task.title?.trim() || title.trim() || "Tanpa Judul";
+        const selectedProject = projects.find(
+          (project) => String(project.id) === String(task.project_id),
+        );
+
         const { error: logError } = await createActivityLog({
           action: "CREATE_TASK",
-          description: `Membuat tugas "${task.title}"`,
+          description: `Menambahkan tugas "${taskTitle}" pada proyek "${selectedProject?.project_name}".`,
           projectId: task.project_id,
           metadata: {
             task_id: task.id,
-            title: task.title,
-            assigned_to: task.assigned_to,
-            assigned_to_ids: [assignedToId],
-            assigned_staff_names: [selectedAssignee.name],
-            status: task.status,
-            deadline: task.deadline,
+            task_title: taskTitle,
+            project_id: task.project_id,
+            project_name: selectedProject?.project_name || "",
+            milestone_id: milestoneId ? Number(milestoneId) : null,
+            assigned_to: assignedToId,
+            deadline: deadline || null,
           },
         });
 
         if (logError) {
-          console.error("Activity log error:", logError);
+          console.error("Gagal mencatat aktivitas pembuatan tugas:", logError);
         }
       } catch (logError) {
-        console.error("Activity log exception:", logError);
+        console.error("Gagal mencatat aktivitas pembuatan tugas:", logError);
       }
 
       window.location.assign(
-        `/dashboard/tasks?success=created&expanded=${encodeURIComponent(projectId)}`,
+        `/dashboard/tasks?success=created&expanded=${encodeURIComponent(
+          projectId
+        )}`
       );
     } catch (submitError) {
       console.error("Create task error:", submitError);
@@ -497,9 +669,10 @@ export default function NewTaskPage() {
       setError(
         submitError instanceof Error
           ? `Terjadi kesalahan: ${submitError.message}`
-          : "Terjadi kesalahan saat menyimpan tugas. Silakan coba lagi.",
+          : "Terjadi kesalahan saat menyimpan tugas. Silakan coba lagi."
       );
     } finally {
+      submitLockRef.current = false;
       setSaving(false);
     }
   }
@@ -566,7 +739,7 @@ export default function NewTaskPage() {
               value=""
               disabled
               hidden={Boolean(
-                projectId && !loadingMilestones && milestones.length > 0,
+                projectId && !loadingMilestones && milestones.length > 0
               )}
             >
               {!projectId
@@ -638,7 +811,12 @@ export default function NewTaskPage() {
             value={assignedToId}
             onChange={(e) => setAssignedToId(e.target.value)}
             required
-            disabled={!projectId || loadingAssignees || saving || assignees.length === 0}
+            disabled={
+              !projectId ||
+              loadingAssignees ||
+              saving ||
+              assignees.length === 0
+            }
           >
             <option value="" disabled hidden>
               {!projectId
@@ -667,32 +845,192 @@ export default function NewTaskPage() {
             </p>
           ) : (
             <p className="text-xs leading-5 text-[#777777]">
-              Pilih satu Staff dari anggota proyek sebagai penanggung jawab tugas.
+              Pilih satu Staff dari anggota proyek sebagai penanggung jawab
+              tugas.
             </p>
           )}
         </div>
 
-        {/* TENGGAT WAKTU */}
+        {/* KALENDER TENGGAT WAKTU */}
         <div className={fieldClass}>
-          <label htmlFor="deadline" className={TEXT.label}>
-            Tenggat Waktu
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className={TEXT.label}>
+              Tenggat Waktu
+            </label>
+            {deadline && (
+              <button
+                type="button"
+                onClick={() => setDeadline("")}
+                disabled={saving}
+                className="text-xs font-medium text-[#65A30D] transition-colors hover:text-[#4D7C0F]"
+              >
+                Hapus tanggal
+              </button>
+            )}
+          </div>
 
-          <input
-            id="deadline"
-            type="date"
-            value={deadline}
-            onChange={(e) => setDeadline(e.target.value)}
-            onClick={(e) => {
-              const input = e.currentTarget;
+          <div className="max-w-md rounded-2xl border border-[#EEEEEE] bg-white p-4 sm:p-5">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                aria-label="Bulan sebelumnya"
+                onClick={() =>
+                  setCalendarMonth(
+                    (current) =>
+                      new Date(current.getFullYear(), current.getMonth() - 1, 1),
+                  )
+                }
+                disabled={saving}
+                className="flex size-9 items-center justify-center rounded-lg border border-[#EEEEEE] text-[#555563] transition-colors hover:bg-[#F7F7F5]"
+              >
+                <span aria-hidden="true">‹</span>
+              </button>
 
-              if (typeof input.showPicker === "function") {
-                input.showPicker();
-              }
-            }}
-            disabled={saving}
-            className={`${TEXT.input} !pr-4 cursor-pointer [color-scheme:light]`}
-          />
+              <p className="text-sm font-semibold capitalize text-[#1f1e30]">
+                {new Intl.DateTimeFormat("id-ID", {
+                  month: "long",
+                  year: "numeric",
+                }).format(calendarMonth)}
+              </p>
+
+              <button
+                type="button"
+                aria-label="Bulan berikutnya"
+                onClick={() =>
+                  setCalendarMonth(
+                    (current) =>
+                      new Date(current.getFullYear(), current.getMonth() + 1, 1),
+                  )
+                }
+                disabled={saving}
+                className="flex size-9 items-center justify-center rounded-lg border border-[#EEEEEE] text-[#555563] transition-colors hover:bg-[#F7F7F5]"
+              >
+                <span aria-hidden="true">›</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1">
+              {["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"].map((day) => (
+                <div
+                  key={day}
+                  className="flex h-8 items-center justify-center text-xs font-medium text-[#999999]"
+                >
+                  {day}
+                </div>
+              ))}
+
+              {calendarDays.map((day, index) => {
+                if (day === null) {
+                  return <div key={`empty-${index}`} className="h-11" />;
+                }
+
+                const date = new Date(
+                  calendarMonth.getFullYear(),
+                  calendarMonth.getMonth(),
+                  day,
+                );
+                const dateKey = toDateKey(date);
+                const taskCount = tasksByDate.get(dateKey)?.length || 0;
+                const isSelected = deadline === dateKey;
+                const isToday = toDateKey(new Date()) === dateKey;
+
+                return (
+                  <button
+                    key={dateKey}
+                    type="button"
+                    onClick={() => setDeadline(dateKey)}
+                    disabled={saving}
+                    aria-label={`${day} ${new Intl.DateTimeFormat("id-ID", {
+                      month: "long",
+                      year: "numeric",
+                    }).format(date)}${taskCount ? `, ${taskCount} tugas` : ""}`}
+                    aria-pressed={isSelected}
+                    className={`relative flex h-11 flex-col items-center justify-center rounded-lg text-sm transition-colors ${
+                      isSelected
+                        ? "bg-[#B7FE1A] font-semibold text-[#1f1e30]"
+                        : isToday
+                          ? "border border-[#B7FE1A] font-semibold text-[#1f1e30] hover:bg-[#F7F7F5]"
+                          : "text-[#1f1e30] hover:bg-[#F7F7F5]"
+                    }`}
+                  >
+                    <span>{day}</span>
+                    {taskCount > 0 && (
+                      <span
+                        className={`mt-0.5 h-1.5 w-1.5 rounded-full ${
+                          isSelected ? "bg-[#1f1e30]" : "bg-[#B7FE1A]"
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[#EEEEEE] pt-3 text-xs text-[#777777]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full border border-[#B7FE1A]" />
+                Hari ini
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-[#B7FE1A]" />
+                Sudah ada tugas
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-[#1f1e30]" />
+                Tanggal dipilih
+              </span>
+            </div>
+          </div>
+
+          <p className="text-xs leading-5 text-[#777777]">
+            {deadline
+              ? `Tanggal dipilih: ${formatCalendarDate(deadline)}`
+              : "Pilih tanggal pada kalender. Tanggal yang sudah memiliki tugas tetap bisa dipilih."}
+          </p>
+
+          {deadline && (
+            <div className="max-w-md rounded-xl border border-[#EEEEEE] bg-white p-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-[#1f1e30]">
+                  Tugas pada {formatCalendarDate(deadline)}
+                </p>
+                <span className="rounded-full bg-[#F5F5F4] px-2.5 py-1 text-xs text-[#555563]">
+                  {selectedDateTasks.length} tugas
+                </span>
+              </div>
+
+              {loadingScheduledTasks ? (
+                <p className="text-xs text-[#777777]">Memuat jadwal tugas...</p>
+              ) : selectedDateTasks.length > 0 ? (
+                <div className="space-y-3">
+                  {selectedDateTasks.map((task) => (
+                    <div
+                      key={task.id}
+                      className="border-l-2 border-[#B7FE1A] pl-3"
+                    >
+                      <p className="text-sm font-medium text-[#1f1e30]">
+                        {task.title}
+                      </p>
+                      <p className="mt-1 text-xs text-[#777777]">
+                        {task.assignee_name} · {task.milestone_name}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[#777777]">
+                  Belum ada tugas pada tanggal ini.
+                </p>
+              )}
+            </div>
+          )}
+
+          {projectId && loadingScheduledTasks && !deadline && (
+            <p className="text-xs text-[#777777]">
+              Memuat penanda deadline tugas pada proyek ini...
+            </p>
+          )}
         </div>
 
         {/* TOMBOL */}

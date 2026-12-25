@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
@@ -15,6 +16,7 @@ type Client = {
 };
 
 type ClientsClientProps = {
+  canManage: boolean;
   canDelete: boolean;
   initialSearch: string;
   created: boolean;
@@ -68,6 +70,7 @@ async function fetchClients(search: string): Promise<Client[]> {
 }
 
 export default function ClientsClient({
+  canManage,
   canDelete,
   initialSearch,
   created,
@@ -139,12 +142,10 @@ export default function ClientsClient({
         created ? "Klien berhasil ditambahkan." : "Klien berhasil diperbarui.",
       );
 
-      // Data hasil tambah/edit harus diambil kembali dari Supabase.
       queryClient.invalidateQueries({
         queryKey: ["clients"],
       });
 
-      // Hapus parameter notifikasi dari URL.
       const params = new URLSearchParams(window.location.search);
       params.delete("created");
       params.delete("updated");
@@ -166,7 +167,6 @@ export default function ClientsClient({
 
       window.scrollTo({ top: 0, behavior: "smooth" });
 
-      // Fallback untuk browser yang belum mendukung event scrollend.
       fallbackTimeout = setTimeout(showNotification, 3000);
     }
 
@@ -295,9 +295,7 @@ export default function ClientsClient({
     ];
 
     void Promise.all(
-      queryKeys.map((queryKey) =>
-        queryClient.invalidateQueries({ queryKey }),
-      ),
+      queryKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
     );
   };
 
@@ -368,7 +366,7 @@ export default function ClientsClient({
 
         {/* TOMBOL AKSI */}
         <div className="flex flex-col gap-2 sm:flex-row">
-          {canDelete && (
+          {canManage && (
             <Link
               href="/dashboard/clients/archive"
               className={TEXT.secondaryButton}
@@ -396,7 +394,7 @@ export default function ClientsClient({
             </Link>
           )}
 
-          {canDelete && (
+          {canManage && (
             <Link href="/dashboard/clients/new" className={TEXT.primaryButton}>
               <span
                 className="material-symbols-outlined inline-flex items-center justify-center leading-none"
@@ -426,7 +424,9 @@ export default function ClientsClient({
       {/* DAFTAR KLIEN */}
       <section className="max-w-full overflow-hidden rounded-2xl border border-[#EEEEEE] bg-white shadow-[0_2px_10px_rgba(31,30,48,0.04)]">
         <div className="border-b border-[#EEEEEE] px-5 py-5 sm:px-6">
-          <h2 className="text-lg font-semibold text-[#1f1e30]">Daftar Klien</h2>
+          <h2 className="text-lg font-semibold text-[#1f1e30]">
+            Daftar Klien
+          </h2>
 
           <p className="mt-1 text-sm text-[#777777]">
             {isLoading
@@ -464,8 +464,12 @@ export default function ClientsClient({
             <table className="w-full min-w-[800px]">
               <thead>
                 <tr className="border-b border-[#EEEEEE] bg-[#fafaf9] text-left text-xs font-semibold uppercase tracking-wide text-[#777777]">
-                  <th className="whitespace-nowrap px-7 py-4">Nama Klien</th>
-                  <th className="whitespace-nowrap px-7 py-4">Nama Kontak</th>
+                  <th className="whitespace-nowrap px-7 py-4">
+                    Nama Klien
+                  </th>
+                  <th className="whitespace-nowrap px-7 py-4">
+                    Nama Kontak
+                  </th>
                   <th className="whitespace-nowrap px-7 py-4">
                     Nomor WhatsApp
                   </th>
@@ -502,7 +506,9 @@ export default function ClientsClient({
                       <ClientActions
                         clientId={Number(client.id)}
                         companyName={client.company_name || "Klien"}
+                        canManage={canManage}
                         canDelete={canDelete}
+                        canArchive={canManage}
                         onDeleted={() => {
                           handleClientRemoved(
                             String(client.id),
@@ -538,7 +544,7 @@ export default function ClientsClient({
                 : "Belum ada klien yang terdaftar untuk ditampilkan."}
             </p>
 
-            {!search && canDelete && (
+            {!search && canManage && (
               <Link
                 href="/dashboard/clients/new"
                 className="mt-5 inline-flex items-center justify-center whitespace-nowrap text-sm font-medium text-[#65A30D] transition-colors hover:text-[#4D7C0F]"

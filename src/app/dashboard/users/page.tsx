@@ -42,7 +42,8 @@ async function deleteUser(formData: FormData) {
 
   const supabase = await createClient();
 
-  const { data: authData, error: authError } = await supabase.auth.getClaims();
+  const { data: authData, error: authError } =
+    await supabase.auth.getClaims();
 
   const currentUserId = authData?.claims?.sub;
 
@@ -53,7 +54,7 @@ async function deleteUser(formData: FormData) {
   // Admin tidak boleh menghapus akun sendiri.
   if (userId === currentUserId) {
     redirect(
-      "/dashboard/users?error=Tidak%20dapat%20menghapus%20akun%20sendiri",
+      "/dashboard/users?error=Tidak%20dapat%20menghapus%20akun%20sendiri"
     );
   }
 
@@ -61,17 +62,37 @@ async function deleteUser(formData: FormData) {
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !serviceRoleKey) {
-    redirect("/dashboard/users?error=Konfigurasi%20Supabase%20belum%20lengkap");
+    redirect(
+      "/dashboard/users?error=Konfigurasi%20Supabase%20belum%20lengkap"
+    );
   }
 
-  const adminClient = createSupabaseClient(supabaseUrl, serviceRoleKey, {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
-    },
-  });
+  const adminClient = createSupabaseClient(
+    supabaseUrl,
+    serviceRoleKey,
+    {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+      },
+    }
+  );
 
-  // Hapus akun dari Supabase Auth.
+  // Mengambil data pengguna sebelum dihapus.
+  const { data: targetUser, error: targetUserError } =
+    await adminClient
+      .from("users")
+      .select("id, name, email, role")
+      .eq("id", userId)
+      .single();
+
+  if (targetUserError || !targetUser) {
+    redirect(
+      "/dashboard/users?error=Pengguna%20tidak%20ditemukan"
+    );
+  }
+
+  // Menghapus akun dari Supabase Auth.
   const { error: deleteError } =
     await adminClient.auth.admin.deleteUser(userId);
 
@@ -79,8 +100,28 @@ async function deleteUser(formData: FormData) {
     console.error("Delete user error:", deleteError);
 
     redirect(
-      `/dashboard/users?error=${encodeURIComponent(deleteError.message)}`,
+      `/dashboard/users?error=${encodeURIComponent(deleteError.message)}`
     );
+  }
+
+  // Mencatat aktivitas penghapusan pengguna.
+  const { error: logError } = await supabase.rpc(
+    "create_activity_log",
+    {
+      p_action: "DELETE_USER",
+      p_description: `Menghapus pengguna bernama "${targetUser.name}".`,
+      p_project_id: null,
+      p_metadata: {
+        user_id: targetUser.id,
+        name: targetUser.name,
+        email: targetUser.email,
+        role: targetUser.role,
+      },
+    }
+  );
+
+  if (logError) {
+    console.error("DELETE USER ACTIVITY LOG ERROR:", logError);
   }
 
   revalidatePath("/dashboard/users");
@@ -101,7 +142,8 @@ export default async function UsersPage({
 
   const supabase = await createClient();
 
-  const { data: authData, error: authError } = await supabase.auth.getClaims();
+  const { data: authData, error: authError } =
+    await supabase.auth.getClaims();
 
   if (authError || !authData?.claims?.sub) {
     return (
@@ -123,7 +165,7 @@ export default async function UsersPage({
       role,
       created_at,
       updated_at
-    `,
+    `
   );
 
   // Pencarian dilakukan langsung di Supabase agar data yang diambil lebih sedikit.
@@ -147,7 +189,7 @@ export default async function UsersPage({
 
     matchingRoles.forEach((role) => {
       conditions.push(
-        `role.eq.${role === "Project Manager" ? '"Project Manager"' : role}`,
+        `role.eq.${role === "Project Manager" ? '"Project Manager"' : role}`
       );
     });
 
@@ -277,7 +319,9 @@ export default async function UsersPage({
                   <th className="whitespace-nowrap px-7 py-4">Email</th>
                   <th className="px-7 py-4">Hak Akses</th>
                   <th className="px-7 py-4">Dibuat</th>
-                  <th className="whitespace-nowrap px-7 py-4">Diperbarui</th>
+                  <th className="whitespace-nowrap px-7 py-4">
+                    Diperbarui
+                  </th>
                   <th className="px-7 py-4 text-center">Tindakan</th>
                 </tr>
               </thead>

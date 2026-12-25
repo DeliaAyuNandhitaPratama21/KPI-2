@@ -21,6 +21,7 @@ function translateAction(action: string | null): string {
   if (!action) return "Aktivitas lainnya";
 
   const translations: Record<string, string> = {
+    // Proyek
     CREATE_PROJECT: "Tambah proyek",
     UPDATE_PROJECT: "Edit proyek",
     DELETE_PROJECT: "Hapus proyek",
@@ -28,15 +29,21 @@ function translateAction(action: string | null): string {
     RESTORE_PROJECT: "Pulihkan proyek",
     UNARCHIVE_PROJECT: "Pulihkan proyek",
 
+    // Tugas
     CREATE_TASK: "Tambah tugas",
     UPDATE_TASK: "Edit tugas",
     DELETE_TASK: "Hapus tugas",
     UPDATE_TASK_VISIBILITY: "Ubah visibilitas tugas",
     UPDATE_TASK_CLIENT_VISIBILITY: "Ubah visibilitas tugas",
 
+    ENABLE_TASK_VISIBILITY: "Aktifkan visibilitas tugas",
+    DISABLE_TASK_VISIBILITY: "Nonaktifkan visibilitas tugas",
+
+    // Laporan tugas
     CREATE_TASK_REPORT: "Tambah laporan tugas",
     UPDATE_TASK_REPORT: "Edit laporan tugas",
     DELETE_TASK_REPORT: "Hapus laporan tugas",
+    REVIEW_TASK_REPORT: "Meninjau laporan tugas",
 
     CREATE_TASK_REPORT_REVIEW: "Tambah tinjauan laporan tugas",
     UPDATE_TASK_REPORT_REVIEW: "Edit tinjauan laporan tugas",
@@ -45,6 +52,7 @@ function translateAction(action: string | null): string {
     UPDATE_REPORT_REVIEW: "Edit tinjauan laporan tugas",
     DELETE_REPORT_REVIEW: "Hapus tinjauan laporan tugas",
 
+    // Klien
     CREATE_CLIENT: "Tambah klien",
     UPDATE_CLIENT: "Edit klien",
     DELETE_CLIENT: "Hapus klien",
@@ -52,22 +60,39 @@ function translateAction(action: string | null): string {
     RESTORE_CLIENT: "Pulihkan klien",
     UNARCHIVE_CLIENT: "Pulihkan klien",
 
+    // Pengguna
     CREATE_USER: "Tambah pengguna",
     UPDATE_USER: "Edit pengguna",
     DELETE_USER: "Hapus pengguna",
     UPDATE_USER_ROLE: "Edit peran pengguna",
 
-    CREATE_PROJECT_UPDATE: "Tambah pembaruan proyek",
-    UPDATE_PROJECT_UPDATE: "Edit pembaruan proyek",
+    // Pembaruan proyek
+    CREATE_PROJECT_UPDATE: "Tambah update proyek",
+    UPDATE_PROJECT_UPDATE: "Edit update proyek",
     UPDATE_PROJECT_UPDATE_VISIBILITY: "Ubah visibilitas pembaruan proyek",
-    DELETE_PROJECT_UPDATE: "Hapus pembaruan proyek",
+    ENABLE_PROJECT_UPDATE_VISIBILITY: "Aktifkan visibilitas update proyek",
+    DISABLE_PROJECT_UPDATE_VISIBILITY: "Nonaktifkan visibilitas update proyek",
+    DELETE_PROJECT_UPDATE: "Hapus update proyek",
 
-    CREATE_FILE: "Unggah berkas",
-    UPLOAD_FILE: "Unggah berkas",
-    UPDATE_FILE: "Edit berkas",
-    UPDATE_FILE_VISIBILITY: "Ubah visibilitas berkas",
-    DELETE_FILE: "Hapus berkas",
+    // File
+    UPLOAD_FILE: "Unggah file",
+    UPDATE_FILE: "Edit file",
+    UPDATE_FILE_VISIBILITY: "Ubah visibilitas file",
+    DELETE_FILE: "Hapus file",
 
+    // Visibilitas proyek
+    ENABLE_PROJECT_VISIBILITY: "Aktifkan visibilitas proyek",
+    DISABLE_PROJECT_VISIBILITY: "Nonaktifkan visibilitas proyek",
+
+    // Visibilitas milestone
+    ENABLE_MILESTONE_VISIBILITY: "Aktifkan visibilitas milestone",
+    DISABLE_MILESTONE_VISIBILITY: "Nonaktifkan visibilitas milestone",
+
+    // Visibilitas file
+    ENABLE_FILE_VISIBILITY: "Aktifkan visibilitas file",
+    DISABLE_FILE_VISIBILITY: "Nonaktifkan visibilitas file",
+
+    // Login dan logout
     LOGIN: "Masuk ke sistem",
     LOGOUT: "Keluar dari sistem",
 
@@ -91,6 +116,8 @@ function translateAction(action: string | null): string {
     RESTORE: "Pulihkan",
     UNARCHIVE: "Pulihkan",
     ACTIVATE: "Aktifkan",
+    ENABLE: "Aktifkan",
+    DISABLE: "Nonaktifkan",
     VIEW: "Lihat",
     UPLOAD: "Unggah",
     DOWNLOAD: "Unduh",
@@ -100,8 +127,9 @@ function translateAction(action: string | null): string {
     CLIENT: "klien",
     USER: "pengguna",
     ROLE: "peran",
-    MILESTONE: "tahapan proyek",
     FILE: "berkas",
+    MILESTONE: "milestone",
+    VISIBILITY: "visibilitas",
     SETTINGS: "pengaturan",
     ACTIVITY: "aktivitas",
     TOKEN: "tautan",
@@ -113,59 +141,6 @@ function translateAction(action: string | null): string {
     .join(" ");
 
   return fallbackLabel.charAt(0).toUpperCase() + fallbackLabel.slice(1);
-}
-
-/**
- * Menerjemahkan istilah pada deskripsi tanpa mengubah nama proyek,
- * nama klien, atau nama berkas.
- */
-function translateDescription(description: string | null): string {
-  if (!description) return "";
-
-  const replacements: [RegExp, string][] = [
-    [/\bproject\s+updates?\b/gi, "pembaruan proyek"],
-    [/\bprojects?\b/gi, "proyek"],
-    [/\btasks?\b/gi, "tugas"],
-    [/\bclients?\b/gi, "klien"],
-    [/\busers?\b/gi, "pengguna"],
-    [/\bmilestones?\b/gi, "tahapan proyek"],
-    [/\bfiles?\b/gi, "berkas"],
-    [/\battachments?\b/gi, "lampiran"],
-    [/\bdeadlines?\b/gi, "batas waktu"],
-    [/\bprogress\b/gi, "progres"],
-    [/\bdescription\b/gi, "deskripsi"],
-    [/\btitle\b/gi, "judul"],
-    [/\bpriority\b/gi, "prioritas"],
-    [/\bpublic\s+link\b/gi, "tautan publik"],
-    [/\bproject\s+token\b/gi, "tautan proyek"],
-
-    [/\bhas\s+been\s+updated\b/gi, "telah diedit"],
-    [/\bwas\s+updated\b/gi, "telah diedit"],
-    [/\bupdated\b/gi, "diedit"],
-    [/\bupdating\b/gi, "mengedit"],
-    [/\bcreated\b/gi, "ditambahkan"],
-    [/\bcreating\b/gi, "menambahkan"],
-    [/\bdeleted\b/gi, "dihapus"],
-    [/\bdeleting\b/gi, "menghapus"],
-    [/\buploaded\b/gi, "diunggah"],
-    [/\bdownloaded\b/gi, "diunduh"],
-    [/\bchanged\b/gi, "diubah"],
-    [/\bcompleted\b/gi, "diselesaikan"],
-  ];
-
-  let result = description.trim();
-
-  for (const [pattern, replacement] of replacements) {
-    result = result.replace(pattern, replacement);
-  }
-
-  result = result.replace(/\s+/g, " ").trim();
-
-  if (result.length > 0) {
-    result = result.charAt(0).toUpperCase() + result.slice(1);
-  }
-
-  return result;
 }
 
 function formatDate(date: string): string {
@@ -298,6 +273,9 @@ export default async function ActivityLogsPage() {
                 .charAt(0)
                 .toUpperCase();
 
+              // Label pill berdasarkan action
+              const actionLabel = translateAction(log.action);
+
               return (
                 <article key={log.id} className="px-6 py-5 sm:px-8 sm:py-6">
                   <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between lg:gap-6">
@@ -315,9 +293,10 @@ export default async function ActivityLogsPage() {
                             {user?.name || "Pengguna tidak diketahui"}
                           </p>
 
+                          {/* PILL AKTIVITAS */}
                           {log.action && (
                             <span className="inline-flex items-center rounded-full bg-[#E8F5C8] px-3 py-1 text-xs font-medium text-[#1f1e30]">
-                              {translateAction(log.action)}
+                              {actionLabel}
                             </span>
                           )}
                         </div>
@@ -330,17 +309,8 @@ export default async function ActivityLogsPage() {
 
                         {log.description && (
                           <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-[#555563]">
-                            {translateDescription(log.description)}
+                            {log.description}
                           </p>
-                        )}
-
-                        {project?.project_name && (
-                          <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-                            <span className="text-[#999999]">Proyek:</span>
-                            <span className="font-medium text-[#555563]">
-                              {project.project_name}
-                            </span>
-                          </div>
                         )}
                       </div>
                     </div>

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "../../../lib/supabase/client";
+import { createActivityLog } from "../../../lib/activity-log";
 
 export type MilestoneRow = {
   id: string;
@@ -47,31 +48,23 @@ async function fetchMilestones(
   isStaff: boolean,
   currentUserId: string,
 ) {
-  let assignedProjectIds: string[] = [];
+  let projectIds: number[] = [];
 
-  // Staff hanya dapat melihat milestone dari proyek yang memiliki
-  // task yang ditugaskan kepadanya.
+  // Ambil proyek yang ditugaskan kepada Staff.
   if (isStaff) {
-    const { data: assignedTasks, error: taskError } = await supabase
-      .from("tasks")
+    const { data: memberships, error: membershipError } = await supabase
+      .from("project_members")
       .select("project_id")
-      .eq("assigned_to", currentUserId);
+      .eq("user_id", currentUserId);
 
-    if (taskError) {
-      throw taskError;
+    if (membershipError) {
+      throw membershipError;
     }
 
-    assignedProjectIds = [
-      ...new Set(
-        (assignedTasks ?? [])
-          .map((task) => task.project_id)
-          .filter((projectId) => projectId !== null && projectId !== undefined)
-          .map((projectId) => String(projectId)),
-      ),
-    ];
+    projectIds = (memberships ?? []).map((item) => item.project_id);
 
-    // Tidak perlu mengambil milestone jika Staff belum memiliki task.
-    if (assignedProjectIds.length === 0) {
+    // Jika Staff belum memiliki proyek, kembalikan data kosong.
+    if (projectIds.length === 0) {
       return {
         allMilestones: [],
         milestones: [],
@@ -84,8 +77,9 @@ async function fetchMilestones(
     .select(milestoneSelect)
     .eq("projects.is_archived", false);
 
+  // Batasi milestone berdasarkan proyek yang ditugaskan kepada Staff.
   if (isStaff) {
-    milestoneQuery = milestoneQuery.in("project_id", assignedProjectIds);
+    milestoneQuery = milestoneQuery.in("project_id", projectIds);
   }
 
   const { data, error } = await milestoneQuery.order("sort_order", {
@@ -98,7 +92,6 @@ async function fetchMilestones(
 
   const allMilestones = (data ?? []) as unknown as MilestoneRow[];
 
-  // Data disimpan satu kali di React Query. Pencarian dilakukan secara lokal.
   return {
     allMilestones,
     milestones: allMilestones,
@@ -118,6 +111,7 @@ type Props = {
   isStaff: boolean;
   isAdmin: boolean;
   currentUserId: string;
+  currentUserName: string;
 };
 
 const TEXT = {
@@ -207,6 +201,7 @@ export default function MilestonesClient({
   isStaff,
   isAdmin,
   currentUserId,
+  currentUserName,
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
@@ -224,11 +219,7 @@ export default function MilestonesClient({
 
   const normalizedSearch = search.replace(/[,%()\\]/g, "").trim();
 
-  const {
-    data,
-    isLoading,
-    isError,
-  } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ["milestones", currentUserId, isStaff, isAdmin],
     queryFn: () => fetchMilestones(supabase, isStaff, currentUserId),
     staleTime: 0,
@@ -252,9 +243,7 @@ export default function MilestonesClient({
       const projectName =
         milestone.projects?.project_name?.toLocaleLowerCase() ?? "";
 
-      return (
-        milestoneName.includes(keyword) || projectName.includes(keyword)
-      );
+      return milestoneName.includes(keyword) || projectName.includes(keyword);
     });
   }, [allMilestones, normalizedSearch]);
 
@@ -475,26 +464,58 @@ export default function MilestonesClient({
         );
       }
 
-      queryClient.setQueriesData<
-        { milestones: MilestoneRow[]; allMilestones: MilestoneRow[] }
-      >(
-        { queryKey: ["milestones", currentUserId] },
-        (current) => {
-          if (!current) return current;
+      // Catat perubahan visibilitas setelah update database berhasil.
+      // Kegagalan activity log tidak membatalkan perubahan milestone.
+      try {
+        const projectName =
+          milestone.projects?.project_name || "Proyek tanpa nama";
+        const action = newVisibility
+          ? "ENABLE_MILESTONE_VISIBILITY"
+          : "DISABLE_MILESTONE_VISIBILITY";
 
-          const updateVisibility = (items: MilestoneRow[]) =>
-            items.map((item) =>
-              item.id === milestone.id
-                ? { ...item, client_visible: newVisibility }
-                : item,
-            );
+        const { error: logError } = await createActivityLog({
+          action,
+          description: newVisibility
+            ? `Mengaktifkan visibilitas milestone "${milestone.name}" pada proyek "${projectName}".`
+            : `Menonaktifkan visibilitas milestone "${milestone.name}" pada proyek "${projectName}".`,
+          projectId: milestone.projects?.id
+            ? Number(milestone.projects.id)
+            : null,
+          metadata: {
+            milestone_id: milestone.id,
+            milestone_name: milestone.name,
+            project_id: milestone.projects?.id ?? null,
+            project_name: projectName,
+            old_client_visible: milestone.client_visible,
+            new_client_visible: newVisibility,
+          },
+        });
 
-          return {
-            milestones: updateVisibility(current.milestones),
-            allMilestones: updateVisibility(current.allMilestones),
-          };
-        },
-      );
+        if (logError) {
+          console.error("Gagal mencatat log visibilitas milestone:", logError);
+        }
+      } catch (logError) {
+        console.error("Gagal mencatat log visibilitas milestone:", logError);
+      }
+
+      queryClient.setQueriesData<{
+        milestones: MilestoneRow[];
+        allMilestones: MilestoneRow[];
+      }>({ queryKey: ["milestones", currentUserId] }, (current) => {
+        if (!current) return current;
+
+        const updateVisibility = (items: MilestoneRow[]) =>
+          items.map((item) =>
+            item.id === milestone.id
+              ? { ...item, client_visible: newVisibility }
+              : item,
+          );
+
+        return {
+          milestones: updateVisibility(current.milestones),
+          allMilestones: updateVisibility(current.allMilestones),
+        };
+      });
 
       setVisibilityTarget(null);
       setPendingSuccessMessage(
@@ -572,7 +593,6 @@ export default function MilestonesClient({
             </button>
           )}
         </div>
-
       </div>
 
       {/* DAFTAR MILESTONE */}
@@ -592,9 +612,7 @@ export default function MilestonesClient({
 
         {isLoading ? (
           <div className="px-5 py-12 text-center">
-            <p className="text-sm text-[#777777]">
-              Memuat data milestone...
-            </p>
+            <p className="text-sm text-[#777777]">Memuat data milestone...</p>
           </div>
         ) : hasError ? (
           <div className="px-5 py-12 text-center">
@@ -697,9 +715,13 @@ export default function MilestonesClient({
                             </colgroup>
                             <thead>
                               <tr className="border-b border-[#EEEEEE] bg-[#fafaf9] text-xs font-medium uppercase tracking-wide text-[#777777]">
-                                <th className="whitespace-nowrap px-4 py-4">No</th>
+                                <th className="whitespace-nowrap px-4 py-4">
+                                  No
+                                </th>
                                 <th className="px-4 py-4">Milestone</th>
-                                <th className="whitespace-nowrap px-4 py-4">Status</th>
+                                <th className="whitespace-nowrap px-4 py-4">
+                                  Status
+                                </th>
                                 <th className="whitespace-nowrap px-4 py-4">
                                   Visibilitas
                                 </th>
@@ -738,7 +760,6 @@ export default function MilestonesClient({
                                       {getStatusLabel(milestone.status)}
                                     </span>
                                   </td>
-
 
                                   {/* VISIBILITAS */}
                                   <td className="px-4 py-4 align-middle">
@@ -828,7 +849,6 @@ export default function MilestonesClient({
                     ? `Tidak ada hasil untuk "${search}". Coba kata kunci lain.`
                     : "Belum ada milestone yang terdaftar untuk ditampilkan."}
                 </p>
-
               </div>
             )}
           </div>
@@ -906,11 +926,9 @@ export default function MilestonesClient({
           </div>
         </div>
       )}
-
     </main>
   );
 }
-
 
 function ChevronIcon() {
   return (

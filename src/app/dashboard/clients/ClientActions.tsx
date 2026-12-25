@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useState } from "react";
@@ -8,17 +9,57 @@ import { createActivityLog } from "../../../lib/activity-log";
 type ClientActionsProps = {
   clientId: number;
   companyName: string;
+  canManage: boolean;
   canDelete: boolean;
+  canArchive: boolean;
   onDeleted: () => void;
   onArchived: () => void;
 };
 
 type DialogAction = "archive" | "delete" | null;
 
+function getArchiveErrorMessage(message: string): string {
+  const normalized = message.toLowerCase();
+
+  if (normalized.includes("hanya admin")) {
+    return "Hanya Admin yang dapat mengarsipkan klien.";
+  }
+
+  if (normalized.includes("milestone")) {
+    return "Masih ada milestone yang belum selesai. Selesaikan seluruh milestone terlebih dahulu.";
+  }
+
+  if (normalized.includes("task")) {
+    return "Masih ada task yang belum selesai. Selesaikan seluruh task terlebih dahulu.";
+  }
+
+  if (normalized.includes("laporan")) {
+    return "Masih ada laporan yang belum disetujui. Selesaikan review terlebih dahulu.";
+  }
+
+  if (
+    normalized.includes("belum selesai") ||
+    normalized.includes("masih berstatus")
+  ) {
+    return "Masih ada proyek yang belum selesai. Selesaikan terlebih dahulu.";
+  }
+
+  if (
+    normalized.includes("tidak ditemukan") ||
+    normalized.includes("bukan berstatus active")
+  ) {
+    return "Klien tidak ditemukan atau sudah tidak aktif.";
+  }
+
+  return "Klien gagal diarsipkan. Silakan coba lagi.";
+}
+
 export default function ClientActions({
   clientId,
   companyName,
+  canManage,
   canDelete,
+  canArchive,
   onDeleted,
   onArchived,
 }: ClientActionsProps) {
@@ -27,12 +68,18 @@ export default function ClientActions({
   const [errorMessage, setErrorMessage] = useState("");
   const [dialogAction, setDialogAction] = useState<DialogAction>(null);
 
+  const isArchive = dialogAction === "archive";
+  const isProcessing = archiving || deleting;
+
+  function openDialog(action: Exclude<DialogAction, null>) {
+    if (isProcessing) return;
+
+    setErrorMessage("");
+    setDialogAction(action);
+  }
+
   async function handleArchive() {
-    if (!canDelete) {
-      setErrorMessage("Hanya Admin yang dapat mengarsipkan klien.");
-      setDialogAction(null);
-      return;
-    }
+    if (!canArchive || archiving || deleting) return;
 
     setArchiving(true);
     setErrorMessage("");
@@ -40,20 +87,27 @@ export default function ClientActions({
     try {
       const supabase = createClient();
 
-      const { error } = await supabase.rpc("archive_client_with_projects", {
-        p_client_id: clientId,
-      });
+      const { error } = await supabase.rpc(
+        "archive_client_with_projects",
+        {
+          p_client_id: clientId,
+        },
+      );
 
       if (error) {
-        throw new Error(error.message);
+        if (error.code !== "P0001" && error.code !== "42501") {
+          console.error("Gagal mengarsipkan klien:", error);
+        }
+
+        setErrorMessage(getArchiveErrorMessage(error.message || ""));
+        return;
       }
 
-      // Activity log bersifat best-effort:
-      // kegagalannya tidak membatalkan proses pengarsipan.
+      // Activity log bersifat best-effort.
       try {
         const { error: logError } = await createActivityLog({
           action: "ARCHIVE_CLIENT",
-          description: `Mengarsipkan klien ${companyName} beserta proyek aktifnya`,
+          description: `Mengarsipkan klien "${companyName}" beserta proyek aktifnya.`,
           metadata: {
             client_id: clientId,
             company_name: companyName,
@@ -69,22 +123,18 @@ export default function ClientActions({
       }
 
       setDialogAction(null);
+      setErrorMessage("");
       onArchived();
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Gagal mengarsipkan klien.",
-      );
+      console.error("Terjadi kesalahan saat mengarsipkan klien:", error);
+      setErrorMessage("Terjadi kesalahan saat mengarsipkan klien.");
     } finally {
       setArchiving(false);
     }
   }
 
   async function handleDelete() {
-    if (!canDelete) {
-      setErrorMessage("Hanya Admin yang dapat menghapus klien.");
-      setDialogAction(null);
-      return;
-    }
+    if (!canDelete || deleting || archiving) return;
 
     setDeleting(true);
     setErrorMessage("");
@@ -92,44 +142,60 @@ export default function ClientActions({
     try {
       const supabase = createClient();
 
-      const { count, error: projectError } = await supabase
-        .from("projects")
-        .select("id", { count: "exact", head: true })
-        .eq("client_id", clientId);
-
-      if (projectError) {
-        throw new Error(
-          "Gagal memeriksa proyek milik klien. Silakan coba lagi.",
-        );
-      }
-
-      if ((count ?? 0) > 0) {
-        throw new Error(
-          "Klien tidak bisa dihapus karena masih memiliki proyek. Arsipkan klien jika sudah tidak aktif.",
-        );
-      }
-
       const { data, error } = await supabase
         .from("clients")
         .delete()
         .eq("id", clientId)
         .select("id, company_name")
-        .single();
+        .maybeSingle();
 
       if (error) {
-        console.error("Gagal menghapus klien:", error);
+        if (error.code !== "P0001" && error.code !== "42501") {
+          console.error("Gagal menghapus klien:", {
+            message: error.message,
+            code: error.code,
+            details: error.details,
+            hint: error.hint,
+          });
+        }
 
-        throw new Error(
-          "Klien gagal dihapus. Periksa hak akses atau relasi data klien.",
-        );
+        const message = error.message?.toLowerCase() ?? "";
+
+        if (
+          message.includes("hanya admin") ||
+          message.includes("project manager")
+        ) {
+          setErrorMessage(
+            "Hanya Admin dan Project Manager yang dapat menghapus klien.",
+          );
+        } else if (error.code === "P0001") {
+          setErrorMessage(
+            error.message?.trim() ||
+              "Klien tidak dapat dihapus. Periksa aturan penghapusan di database.",
+          );
+        } else if (error.code === "42501") {
+          setErrorMessage(
+            "Kamu tidak memiliki izin untuk menghapus klien.",
+          );
+        } else {
+          setErrorMessage("Klien gagal dihapus. Silakan coba lagi.");
+        }
+
+        return;
       }
 
-      // Activity log bersifat best-effort:
-      // kegagalannya tidak membatalkan proses penghapusan.
+      if (!data) {
+        setErrorMessage(
+          "Klien tidak ditemukan atau kamu tidak memiliki izin untuk menghapusnya.",
+        );
+        return;
+      }
+
+      // Activity log bersifat best-effort.
       try {
         const { error: logError } = await createActivityLog({
           action: "DELETE_CLIENT",
-          description: `Menghapus klien ${data.company_name}`,
+          description: `Menghapus klien "${data.company_name}".`,
           metadata: {
             client_id: data.id,
             company_name: data.company_name,
@@ -144,41 +210,35 @@ export default function ClientActions({
       }
 
       setDialogAction(null);
+      setErrorMessage("");
       onDeleted();
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Terjadi kesalahan saat menghapus klien.",
-      );
+      console.error("Terjadi kesalahan saat menghapus klien:", error);
+      setErrorMessage("Terjadi kesalahan saat menghapus klien.");
     } finally {
       setDeleting(false);
     }
   }
-
-  const isArchive = dialogAction === "archive";
-  const isProcessing = archiving || deleting;
 
   return (
     <>
       <div className="flex flex-col items-start gap-2">
         <div className="flex items-center gap-3">
           {/* EDIT */}
-          <Link
-            href={`/dashboard/clients/${clientId}/edit`}
-            className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#65A30D] bg-[#f1ffcc] px-3 py-1.5 text-sm font-normal text-[#65A30D] transition-colors hover:bg-[#e7f7b8]"
-          >
-            Edit
-          </Link>
+          {canManage && (
+            <Link
+              href={`/dashboard/clients/${clientId}/edit`}
+              className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#65A30D] bg-[#f1ffcc] px-3 py-1.5 text-sm font-normal text-[#65A30D] transition-colors hover:bg-[#e7f7b8]"
+            >
+              Edit
+            </Link>
+          )}
 
           {/* ARSIPKAN */}
-          {canDelete && (
+          {canArchive && (
             <button
               type="button"
-              onClick={() => {
-                setErrorMessage("");
-                setDialogAction("archive");
-              }}
+              onClick={() => openDialog("archive")}
               disabled={isProcessing}
               className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#D97706] bg-[#feefd2] px-3 py-1.5 text-sm font-normal text-[#D97706] transition-colors hover:bg-[#f9e4bd] disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -190,10 +250,7 @@ export default function ClientActions({
           {canDelete && (
             <button
               type="button"
-              onClick={() => {
-                setErrorMessage("");
-                setDialogAction("delete");
-              }}
+              onClick={() => openDialog("delete")}
               disabled={isProcessing}
               className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#DC2626] bg-[#fce2d3] px-3 py-1.5 text-sm font-normal text-[#DC2626] transition-colors hover:bg-[#f7d3c1] disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -201,12 +258,6 @@ export default function ClientActions({
             </button>
           )}
         </div>
-
-        {errorMessage && !dialogAction && (
-          <p role="alert" className="max-w-xs text-xs text-red-500">
-            {errorMessage}
-          </p>
-        )}
       </div>
 
       {/* POPUP KONFIRMASI */}
@@ -216,6 +267,7 @@ export default function ClientActions({
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !isProcessing) {
               setDialogAction(null);
+              setErrorMessage("");
             }
           }}
         >
@@ -232,47 +284,25 @@ export default function ClientActions({
                 isArchive ? "bg-[#F1FFCC]" : "bg-[#fce2d3]"
               }`}
             >
-              {isArchive ? (
-                <span
-                  className="material-symbols-outlined"
-                  aria-hidden="true"
-                  style={{
-                    fontSize: "28px",
-                    fontWeight: 400,
-                    fontStyle: "normal",
-                    lineHeight: 1,
-                    letterSpacing: "normal",
-                    textTransform: "none",
-                    whiteSpace: "nowrap",
-                    wordWrap: "normal",
-                    direction: "ltr",
-                    fontFeatureSettings: '"liga"',
-                    WebkitFontSmoothing: "antialiased",
-                  }}
-                >
-                  archive
-                </span>
-              ) : (
-                <span
-                  className="material-symbols-outlined"
-                  aria-hidden="true"
-                  style={{
-                    fontSize: "28px",
-                    fontWeight: 400,
-                    fontStyle: "normal",
-                    lineHeight: 1,
-                    letterSpacing: "normal",
-                    textTransform: "none",
-                    whiteSpace: "nowrap",
-                    wordWrap: "normal",
-                    direction: "ltr",
-                    fontFeatureSettings: '"liga"',
-                    WebkitFontSmoothing: "antialiased",
-                  }}
-                >
-                  delete
-                </span>
-              )}
+              <span
+                className="material-symbols-outlined"
+                aria-hidden="true"
+                style={{
+                  fontSize: "28px",
+                  fontWeight: 400,
+                  fontStyle: "normal",
+                  lineHeight: 1,
+                  letterSpacing: "normal",
+                  textTransform: "none",
+                  whiteSpace: "nowrap",
+                  wordWrap: "normal",
+                  direction: "ltr",
+                  fontFeatureSettings: '"liga"',
+                  WebkitFontSmoothing: "antialiased",
+                }}
+              >
+                {isArchive ? "archive" : "delete"}
+              </span>
             </div>
 
             {/* JUDUL DAN DESKRIPSI */}
@@ -294,8 +324,8 @@ export default function ClientActions({
                     <span className="font-semibold text-[#1f1e30]">
                       {companyName}
                     </span>
-                    ? Proyek aktif milik klien ini juga akan diarsipkan dan bisa
-                    dipulihkan kembali.
+                    ? Klien dan proyek aktifnya tidak lagi ditampilkan dalam
+                    daftar aktif dan dapat dipulihkan kembali.
                   </>
                 ) : (
                   <>
@@ -303,17 +333,17 @@ export default function ClientActions({
                     <span className="font-semibold text-[#1f1e30]">
                       {companyName}
                     </span>
-                    ? Klien hanya bisa dihapus jika tidak memiliki proyek.
+                    ? Data klien dan data terkait akan dihapus secara permanen.
                     Tindakan ini tidak dapat dibatalkan.
                   </>
                 )}
               </p>
 
-              {/* ERROR DI DALAM POPUP */}
+              {/* ERROR */}
               {errorMessage && (
                 <p
                   role="alert"
-                  className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-left text-xs text-red-600"
+                  className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-left text-xs leading-5 text-red-600"
                 >
                   {errorMessage}
                 </p>
@@ -324,7 +354,10 @@ export default function ClientActions({
             <div className="mt-7 flex flex-col-reverse gap-3 sm:flex-row">
               <button
                 type="button"
-                onClick={() => setDialogAction(null)}
+                onClick={() => {
+                  setDialogAction(null);
+                  setErrorMessage("");
+                }}
                 disabled={isProcessing}
                 className="inline-flex h-11 flex-1 cursor-pointer items-center justify-center rounded-xl bg-[#1f1e30] px-4 text-sm font-[500] [font-family:inherit] text-white transition-colors hover:bg-[#333247] disabled:cursor-not-allowed disabled:opacity-50"
               >

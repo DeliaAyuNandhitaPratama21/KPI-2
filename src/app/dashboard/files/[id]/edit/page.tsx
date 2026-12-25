@@ -536,9 +536,7 @@ export default function EditFilePage() {
       try {
         const { error: logError } = await createActivityLog({
           action: "UPDATE_FILE",
-          description: replacementFile
-            ? `Memperbarui file "${record.file_name}" menjadi "${nextFileName}"`
-            : `Memperbarui informasi file "${record.file_name}"`,
+          description: `Mengedit file "${record.file_name}" pada proyek "${projects.find((project) => String(project.id) === String(projectId))?.project_name}".`,
           projectId,
           metadata: {
             file_id: record.id,

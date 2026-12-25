@@ -1,7 +1,7 @@
 
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -69,10 +69,13 @@ export default function NewClientPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
+  // Mencegah submit berulang sebelum state saving diperbarui.
+  const submitLockRef = useRef(false);
+
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    if (saving) return;
+    if (submitLockRef.current || saving) return;
 
     setError("");
 
@@ -81,6 +84,8 @@ export default function NewClientPage() {
       return;
     }
 
+    // Kunci submit secara sinkron.
+    submitLockRef.current = true;
     setSaving(true);
 
     try {
@@ -110,7 +115,7 @@ export default function NewClientPage() {
       try {
         const logResult = await createActivityLog({
           action: "CREATE_CLIENT",
-          description: `Menambahkan klien "${data.company_name}"`,
+          description: `Menambahkan klien "${data.company_name}".`,
           metadata: {
             client_id: data.id,
             company_name: data.company_name,
@@ -143,6 +148,7 @@ export default function NewClientPage() {
           : "Terjadi kesalahan. Silakan coba lagi.",
       );
     } finally {
+      submitLockRef.current = false;
       setSaving(false);
     }
   }

@@ -168,9 +168,12 @@ export default function EditUserPage() {
       return;
     }
 
+    const newName = name.trim();
+    const newEmail = email.trim().toLowerCase();
+
     const hasChanges =
-      name.trim() !== (user.name || "") ||
-      email.trim() !== (user.email || "") ||
+      newName !== (user.name || "") ||
+      newEmail !== (user.email || "") ||
       role !== (user.role || "Staff");
 
     if (!hasChanges) {
@@ -188,8 +191,8 @@ export default function EditUserPage() {
         },
         body: JSON.stringify({
           id: user.id,
-          name: name.trim(),
-          email: email.trim(),
+          name: newName,
+          email: newEmail,
           role,
         }),
       });
@@ -199,6 +202,52 @@ export default function EditUserPage() {
       if (!response.ok) {
         setError(result.error || "Gagal memperbarui data pengguna.");
         return;
+      }
+
+      // =====================================
+      // MENENTUKAN PERUBAHAN DATA
+      // =====================================
+
+      const changes: string[] = [];
+
+      if ((user.name || "") !== newName) {
+        changes.push("nama");
+      }
+
+      if ((user.email || "").toLowerCase() !== newEmail) {
+        changes.push("email");
+      }
+
+      if ((user.role || "Staff") !== role) {
+        changes.push("hak akses");
+      }
+
+      const targetName = newName || newEmail;
+
+      // =====================================
+      // MENCATAT ACTIVITY LOG
+      // =====================================
+
+      const description = `Mengedit pengguna bernama "${targetName}".`;
+
+      const { error: logError } = await supabase.rpc("create_activity_log", {
+        p_action: "UPDATE_USER",
+        p_description: description,
+        p_project_id: null,
+        p_metadata: {
+          user_id: user.id,
+          old_name: user.name,
+          new_name: newName,
+          old_email: user.email,
+          new_email: newEmail,
+          old_role: user.role,
+          new_role: role,
+          changes,
+        },
+      });
+
+      if (logError) {
+        console.error("UPDATE USER ACTIVITY LOG ERROR:", logError);
       }
 
       setUser(result.user);

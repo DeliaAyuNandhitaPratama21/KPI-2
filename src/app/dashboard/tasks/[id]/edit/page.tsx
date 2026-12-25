@@ -42,6 +42,33 @@ type Task = {
   client_visible: boolean;
 };
 
+type ScheduledTask = {
+  id: string;
+  title: string;
+  deadline: string;
+  assigned_to: string | null;
+  milestone_id: string | null;
+  assignee_name: string;
+  milestone_name: string;
+};
+
+function toDateKey(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatCalendarDate(value: string) {
+  if (!value) return "";
+  const [year, month, day] = value.split("-").map(Number);
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date(year, month - 1, day));
+}
+
 const TEXT = {
   label: "block text-sm font-medium text-[#1f1e30]",
   input:
@@ -57,9 +84,7 @@ const TEXT = {
 const fieldClass = "flex flex-col gap-2";
 
 function isAllowedStaffStatusTransition(from: string, to: string) {
-  return (from === "Pending" && to === "In Progress") ||
-    (from === "In Progress" && ["Ditunda", "Completed"].includes(to)) ||
-    (from === "Ditunda" && ["In Progress", "Completed"].includes(to));
+  return from === "Pending" && to === "In Progress";
 }
 const formClass =
   "flex max-w-5xl flex-col gap-6 rounded-2xl border border-[#EEEEEE] bg-white p-5 shadow-[0_2px_10px_rgba(31,30,48,0.04)] sm:p-8";
@@ -143,6 +168,11 @@ export default function EditTaskPage() {
   const [priority, setPriority] = useState("Medium");
   const [status, setStatus] = useState("Pending");
   const [deadline, setDeadline] = useState("");
+  const [scheduledTasks, setScheduledTasks] = useState<ScheduledTask[]>([]);
+  const [loadingScheduledTasks, setLoadingScheduledTasks] = useState(false);
+  const [calendarMonth, setCalendarMonth] = useState(
+    () => new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+  );
   const [clientVisible, setClientVisible] = useState(false);
 
   const [initialValues, setInitialValues] = useState<{
@@ -312,6 +342,10 @@ export default function EditTaskPage() {
         setPriority(task.priority || "Medium");
         setStatus(task.status || "Pending");
         setDeadline(task.deadline || "");
+        if (task.deadline) {
+          const [year, month] = task.deadline.slice(0, 10).split("-").map(Number);
+          setCalendarMonth(new Date(year, month - 1, 1));
+        }
         setClientVisible(Boolean(task.client_visible));
         setInitialValues({
           projectId: task.project_id,
@@ -378,6 +412,110 @@ export default function EditTaskPage() {
       cancelled = true;
     };
   }, [projectId, supabase]);
+
+  // Memuat jadwal tugas lain pada proyek yang sama untuk penanda kalender.
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadScheduledTasks() {
+      setScheduledTasks([]);
+      if (!projectId || userRole === "Staff") {
+        setLoadingScheduledTasks(false);
+        return;
+      }
+
+      setLoadingScheduledTasks(true);
+      try {
+        const { data: taskRows, error: tasksError } = await supabase
+          .from("tasks")
+          .select("id, title, deadline, assigned_to, milestone_id")
+          .eq("project_id", projectId)
+          .not("deadline", "is", null)
+          .order("deadline", { ascending: true });
+
+        if (tasksError) {
+          throw new Error(`Jadwal tugas gagal dimuat: ${tasksError.message}`);
+        }
+
+        const rows = taskRows || [];
+        const assigneeIds = Array.from(
+          new Set(
+            rows
+              .map((task) => task.assigned_to)
+              .filter((id): id is string => Boolean(id)),
+          ),
+        );
+
+        let userNames = new Map<string, string>();
+        if (assigneeIds.length > 0) {
+          const { data: userRows, error: userError } = await supabase
+            .from("users")
+            .select("id, name")
+            .in("id", assigneeIds);
+
+          if (userError) {
+            throw new Error(`Nama Staff gagal dimuat: ${userError.message}`);
+          }
+          userNames = new Map((userRows || []).map((user) => [user.id, user.name]));
+        }
+
+        if (cancelled) return;
+        setScheduledTasks(
+          rows.map((task) => ({
+            id: String(task.id),
+            title: task.title || "Tanpa judul",
+            deadline: String(task.deadline).slice(0, 10),
+            assigned_to: task.assigned_to,
+            milestone_id: task.milestone_id,
+            assignee_name: task.assigned_to
+              ? userNames.get(task.assigned_to) || "Staff tidak diketahui"
+              : "Belum ditentukan",
+            milestone_name:
+              milestones.find(
+                (milestone) => String(milestone.id) === String(task.milestone_id),
+              )?.name || "Tanpa milestone",
+          })),
+        );
+      } catch (loadError) {
+        console.error("Load scheduled tasks error:", loadError);
+        if (!cancelled) {
+          setScheduledTasks([]);
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Terjadi kesalahan saat memuat jadwal tugas.",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadingScheduledTasks(false);
+      }
+    }
+
+    loadScheduledTasks();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, milestones, supabase, userRole]);
+
+  const calendarDays = (() => {
+    const year = calendarMonth.getFullYear();
+    const month = calendarMonth.getMonth();
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    return [
+      ...Array.from({ length: firstDay }, () => null),
+      ...Array.from({ length: daysInMonth }, (_, index) => index + 1),
+    ];
+  })();
+
+  const tasksByDate = new Map<string, ScheduledTask[]>();
+  scheduledTasks.forEach((task) => {
+    const existing = tasksByDate.get(task.deadline) || [];
+    existing.push(task);
+    tasksByDate.set(task.deadline, existing);
+  });
+
+  const selectedDateTasks = deadline ? tasksByDate.get(deadline) || [] : [];
 
   const hasChanges = initialValues
     ? projectId !== initialValues.projectId ||
@@ -537,7 +675,7 @@ export default function EditTaskPage() {
       try {
         const { error: logError } = await createActivityLog({
           action: "UPDATE_TASK",
-          description: `Mengubah tugas "${updatedTask.title}"`,
+          description: `Mengedit tugas "${updatedTask.title}" pada proyek "${projects.find((project) => String(project.id) === String(updatedTask.project_id))?.project_name}".`,
           projectId: updatedTask.project_id,
           metadata: {
             task_id: updatedTask.id,
@@ -621,8 +759,11 @@ export default function EditTaskPage() {
             >
               <option value="Pending">Pending</option>
               <option value="In Progress">In Progress</option>
-              <option value="Ditunda">Ditunda</option>
-              <option value="Completed">Completed</option>
+              {!["Pending", "In Progress"].includes(status) && (
+                <option value={status} disabled>
+                  {status}
+                </option>
+              )}
             </CustomSelect>
             <p className="text-xs leading-5 text-[#777777]">
               Status milestone akan diperbarui otomatis berdasarkan status seluruh tugas di dalamnya.
@@ -754,20 +895,167 @@ export default function EditTaskPage() {
           </CustomSelect>
         </div>
 
+        {/* KALENDER TENGGAT WAKTU */}
         <div className={fieldClass}>
-          <label htmlFor="deadline" className={TEXT.label}>Tenggat Waktu</label>
-          <input
-            id="deadline"
-            type="date"
-            value={deadline}
-            onChange={(e) => setDeadline(e.target.value)}
-            onClick={(e) => {
-              const input = e.currentTarget;
-              if (typeof input.showPicker === "function") input.showPicker();
-            }}
-            disabled={loading || saving}
-            className={`${TEXT.input} cursor-pointer pr-4 [color-scheme:light]`}
-          />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className={TEXT.label}>Tenggat Waktu</label>
+            {deadline && (
+              <button
+                type="button"
+                onClick={() => setDeadline("")}
+                disabled={saving}
+                className="text-xs font-medium text-[#65A30D] transition-colors hover:text-[#4D7C0F]"
+              >
+                Hapus tanggal
+              </button>
+            )}
+          </div>
+
+          <div className="max-w-md rounded-2xl border border-[#EEEEEE] bg-white p-4 sm:p-5">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                aria-label="Bulan sebelumnya"
+                onClick={() => setCalendarMonth((current) =>
+                  new Date(current.getFullYear(), current.getMonth() - 1, 1)
+                )}
+                disabled={saving}
+                className="flex size-9 items-center justify-center rounded-lg border border-[#EEEEEE] text-[#555563] transition-colors hover:bg-[#F7F7F5]"
+              >
+                <span aria-hidden="true">‹</span>
+              </button>
+
+              <p className="text-sm font-semibold capitalize text-[#1f1e30]">
+                {new Intl.DateTimeFormat("id-ID", {
+                  month: "long",
+                  year: "numeric",
+                }).format(calendarMonth)}
+              </p>
+
+              <button
+                type="button"
+                aria-label="Bulan berikutnya"
+                onClick={() => setCalendarMonth((current) =>
+                  new Date(current.getFullYear(), current.getMonth() + 1, 1)
+                )}
+                disabled={saving}
+                className="flex size-9 items-center justify-center rounded-lg border border-[#EEEEEE] text-[#555563] transition-colors hover:bg-[#F7F7F5]"
+              >
+                <span aria-hidden="true">›</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1">
+              {["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"].map((day) => (
+                <div key={day} className="flex h-8 items-center justify-center text-xs font-medium text-[#999999]">
+                  {day}
+                </div>
+              ))}
+
+              {calendarDays.map((day, index) => {
+                if (day === null) return <div key={`empty-${index}`} className="h-11" />;
+
+                const date = new Date(
+                  calendarMonth.getFullYear(),
+                  calendarMonth.getMonth(),
+                  day,
+                );
+                const dateKey = toDateKey(date);
+                const taskCount = tasksByDate.get(dateKey)?.length || 0;
+                const isSelected = deadline === dateKey;
+                const isToday = toDateKey(new Date()) === dateKey;
+
+                return (
+                  <button
+                    key={dateKey}
+                    type="button"
+                    onClick={() => setDeadline(dateKey)}
+                    disabled={saving}
+                    aria-label={`${day} ${new Intl.DateTimeFormat("id-ID", {
+                      month: "long",
+                      year: "numeric",
+                    }).format(date)}${taskCount ? `, ${taskCount} tugas` : ""}`}
+                    aria-pressed={isSelected}
+                    className={`relative flex h-11 flex-col items-center justify-center rounded-lg text-sm transition-colors ${
+                      isSelected
+                        ? "bg-[#B7FE1A] font-semibold text-[#1f1e30]"
+                        : isToday
+                          ? "border border-[#B7FE1A] font-semibold text-[#1f1e30] hover:bg-[#F7F7F5]"
+                          : "text-[#1f1e30] hover:bg-[#F7F7F5]"
+                    }`}
+                  >
+                    <span>{day}</span>
+                    {taskCount > 0 && (
+                      <span
+                        className={`mt-0.5 h-1.5 w-1.5 rounded-full ${
+                          isSelected ? "bg-[#1f1e30]" : "bg-[#B7FE1A]"
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[#EEEEEE] pt-3 text-xs text-[#777777]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full border border-[#B7FE1A]" />
+                Hari ini
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-[#B7FE1A]" />
+                Sudah ada tugas
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-[#1f1e30]" />
+                Tanggal dipilih
+              </span>
+            </div>
+          </div>
+
+          <p className="text-xs leading-5 text-[#777777]">
+            {deadline
+              ? `Tanggal dipilih: ${formatCalendarDate(deadline)}`
+              : "Pilih tanggal pada kalender. Tanggal yang sudah memiliki tugas tetap bisa dipilih."}
+          </p>
+
+          {deadline && (
+            <div className="max-w-md rounded-xl border border-[#EEEEEE] bg-white p-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-[#1f1e30]">
+                  Tugas pada {formatCalendarDate(deadline)}
+                </p>
+                <span className="rounded-full bg-[#F5F5F4] px-2.5 py-1 text-xs text-[#555563]">
+                  {selectedDateTasks.length} tugas
+                </span>
+              </div>
+
+              {loadingScheduledTasks ? (
+                <p className="text-xs text-[#777777]">Memuat jadwal tugas...</p>
+              ) : selectedDateTasks.length > 0 ? (
+                <div className="space-y-3">
+                  {selectedDateTasks.map((task) => (
+                    <div key={task.id} className="border-l-2 border-[#B7FE1A] pl-3">
+                      <p className="text-sm font-medium text-[#1f1e30]">{task.title}</p>
+                      <p className="mt-1 text-xs text-[#777777]">
+                        {task.assignee_name} · {task.milestone_name}
+                        {String(task.id) === taskId ? " · Tugas ini" : ""}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[#777777]">Belum ada tugas pada tanggal ini.</p>
+              )}
+            </div>
+          )}
+
+          {projectId && loadingScheduledTasks && !deadline && (
+            <p className="text-xs text-[#777777]">
+              Memuat penanda deadline tugas pada proyek ini...
+            </p>
+          )}
         </div>
 
         <div className="rounded-xl border border-[#EEEEEE] p-4">

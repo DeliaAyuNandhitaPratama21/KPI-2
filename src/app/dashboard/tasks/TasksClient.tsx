@@ -90,6 +90,9 @@ export default function TasksClient({
   const canManageTasks = isAdmin || isProjectManager;
   const canManageTask = (task: Task) =>
     isAdmin || (isProjectManager && task.projects?.pic_id === currentUserId);
+  // Admin dapat menghapus semua tugas.
+  // Project Manager hanya dapat menghapus tugas pada proyek yang menjadi PIC-nya.
+  // Penghapusan tidak dibatasi oleh status tugas.
   const canDeleteTask = (task: Task) => canManageTask(task);
 
   const {
@@ -160,9 +163,8 @@ export default function TasksClient({
   });
 
   // Jika refetch background gagal tetapi cache masih tersedia, pertahankan data lama.
-  const errorMessage = taskQueryError && tasks.length === 0
-    ? taskQueryError.message
-    : "";
+  const errorMessage =
+    taskQueryError && tasks.length === 0 ? taskQueryError.message : "";
 
   const [search, setSearch] = useState("");
   const [expandedProjects, setExpandedProjects] = useState<string[]>([]);
@@ -344,26 +346,46 @@ export default function TasksClient({
         );
       } else {
         // Catat perubahan visibilitas setelah update tugas berhasil.
-        const projectId = Number(task.projects?.id);
-        const { error: activityError } = await supabase.rpc(
-          "create_activity_log",
-          {
-            p_action: "UPDATE_TASK_VISIBILITY",
-            p_description: newValue
-              ? `Menampilkan tugas "${task.title || "Tanpa Judul"}" kepada klien.`
-              : `Menyembunyikan tugas "${task.title || "Tanpa Judul"}" dari klien.`,
-            p_project_id: projectId,
-            p_metadata: {
-              task_id: task.id,
-              task_title: task.title,
-              previous_client_visible: previousValue,
-              client_visible: newValue,
-            },
-          },
-        );
+        // Kegagalan pencatatan log tidak membatalkan perubahan visibilitas.
+        try {
+          const projectId = Number(task.projects?.id);
+          const taskTitle = task.title?.trim() || "Tanpa Judul";
 
-        if (activityError) {
-          console.error("Gagal mencatat aktivitas visibilitas tugas:", activityError);
+          const { error: activityError } = await supabase.rpc(
+            "create_activity_log",
+            {
+              p_action: newValue
+                ? "ENABLE_TASK_VISIBILITY"
+                : "DISABLE_TASK_VISIBILITY",
+              p_description: newValue
+                ? `Mengaktifkan visibilitas tugas "${taskTitle}" pada proyek "${task.projects?.project_name}".`
+                : `Menonaktifkan visibilitas tugas "${taskTitle}" pada proyek "${task.projects?.project_name}".`,
+              p_project_id: projectId,
+
+              p_metadata: {
+                task_id: task.id,
+                task_title: taskTitle,
+                project_id: projectId,
+                project_name: task.projects?.project_name || null,
+                milestone_id: task.milestones?.id || null,
+                milestone_name: task.milestones?.name || null,
+                old_client_visible: previousValue,
+                new_client_visible: newValue,
+              },
+            },
+          );
+
+          if (activityError) {
+            console.error(
+              "Gagal mencatat aktivitas visibilitas tugas:",
+              activityError,
+            );
+          }
+        } catch (activityError) {
+          console.error(
+            "Gagal mencatat aktivitas visibilitas tugas:",
+            activityError,
+          );
         }
 
         setSuccessMessage(
@@ -431,23 +453,45 @@ export default function TasksClient({
         return;
       }
 
-      // Catat penghapusan setelah data tugas benar-benar berhasil dihapus.
-      const projectId = Number(task.projects?.id);
-      const { error: activityError } = await supabase.rpc(
-        "create_activity_log",
-        {
-          p_action: "DELETE_TASK",
-          p_description: `Menghapus tugas "${task.title || "Tanpa Judul"}".`,
-          p_project_id: projectId,
-          p_metadata: {
-            task_id: task.id,
-            task_title: task.title,
-          },
-        },
-      );
+      // Catat aktivitas penghapusan setelah tugas berhasil dihapus.
+      // Kegagalan pencatatan log tidak membatalkan penghapusan tugas.
+      try {
+        const projectId = Number(task.projects?.id);
+        const taskTitle = task.title?.trim() || "Tanpa Judul";
+        const projectName = task.projects?.project_name || "";
 
-      if (activityError) {
-        console.error("Gagal mencatat aktivitas penghapusan tugas:", activityError);
+        const { error: activityError } = await supabase.rpc(
+          "create_activity_log",
+          {
+            p_action: "DELETE_TASK",
+            p_description: `Menghapus tugas "${taskTitle}" pada proyek "${projectName}".`,
+            p_project_id: projectId,
+            p_metadata: {
+              task_id: task.id,
+              task_title: taskTitle,
+              project_id: projectId,
+              project_name: projectName,
+              milestone_id: task.milestones?.id || null,
+              milestone_name: task.milestones?.name || null,
+              assigned_to: task.assigned_to,
+              priority: task.priority,
+              deadline: task.deadline,
+              status: task.status,
+            },
+          },
+        );
+
+        if (activityError) {
+          console.error(
+            "Gagal mencatat aktivitas penghapusan tugas:",
+            activityError,
+          );
+        }
+      } catch (activityError) {
+        console.error(
+          "Gagal mencatat aktivitas penghapusan tugas:",
+          activityError,
+        );
       }
 
       queryClient.setQueryData<Task[]>(tasksQueryKey, (previous = []) =>
@@ -601,7 +645,8 @@ export default function TasksClient({
               let projectDeadline: string | null = null;
 
               for (const task of projectTasks) {
-                const normalizedStatus = task.status?.trim().toLowerCase() ?? "";
+                const normalizedStatus =
+                  task.status?.trim().toLowerCase() ?? "";
 
                 if (
                   normalizedStatus === "completed" ||
@@ -982,12 +1027,13 @@ function ProjectTaskTable({
 }) {
   return (
     <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#D6D3D1] scrollbar-track-transparent hover:scrollbar-thumb-[#A8A8A8]">
-      <table
-        className="w-full min-w-[1120px] table-auto border-collapse"
-      >
+      <table className="w-full min-w-[1120px] table-auto border-collapse">
         <tbody>
           {/* HEADER TABEL */}
-          <TaskTableHeaderRow canManageTasks={canManageTasks} isStaff={isStaff} />
+          <TaskTableHeaderRow
+            canManageTasks={canManageTasks}
+            isStaff={isStaff}
+          />
 
           {/* DAFTAR TUGAS: MILESTONE DITAMPILKAN DI KOLOM */}
           {milestones.flatMap((milestone) =>
@@ -1304,10 +1350,6 @@ function StatusBadge({ status }: { status: string | null }) {
     "dalam proses",
   ].includes(normalizedStatus);
 
-  const isPostponed = ["ditunda", "on hold", "postponed"].includes(
-    normalizedStatus,
-  );
-
   const isQueued = ["menunggu antrian", "waiting", "queued"].includes(
     normalizedStatus,
   );
@@ -1325,23 +1367,19 @@ function StatusBadge({ status }: { status: string | null }) {
     ? "Selesai"
     : isInProgress
       ? "Berjalan"
-      : isPostponed
-        ? "Ditunda"
-        : isQueued
-          ? "Menunggu Antrian"
-          : isPending
-            ? "Belum Dimulai"
-            : status || "-";
+      : isQueued
+        ? "Menunggu Antrian"
+        : isPending
+          ? "Belum Dimulai"
+          : status || "-";
 
   const styles = isCompleted
     ? "bg-[#DCE8F2]"
     : isInProgress
       ? "bg-[#E8F5C8]"
-      : isPostponed
-        ? "bg-[#feefd2]"
-        : isQueued || isPending
-          ? "bg-[#E2DEF7]"
-          : "bg-[#F5F5F4]";
+      : isQueued || isPending
+        ? "bg-[#E2DEF7]"
+        : "bg-[#F5F5F4]";
 
   return (
     <span

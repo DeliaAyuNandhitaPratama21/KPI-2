@@ -49,7 +49,7 @@ export default function ArchivedProjectsClient({
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [success, setSuccess] = useState("");
 
-  // Tampilkan notifikasi setelah proyek berhasil diaktifkan dan halaman
+  // Tampilkan notifikasi setelah proyek berhasil dipulihkan dan halaman
   // arsip selesai kembali ke posisi paling atas.
   useEffect(() => {
     if (searchParams.get("restored") !== "1") return;
@@ -65,7 +65,7 @@ export default function ArchivedProjectsClient({
       if (completed) return;
       completed = true;
 
-      setSuccess("Proyek berhasil diaktifkan.");
+      setSuccess("Proyek berhasil dipulihkan.");
 
       // Hapus penanda agar notifikasi tidak muncul lagi saat halaman dimuat ulang.
       const params = new URLSearchParams(searchParams.toString());
@@ -135,7 +135,7 @@ export default function ArchivedProjectsClient({
 
   return (
     <main className="min-h-screen bg-[#f7f7f5] px-5 py-6 text-[#1f1e30] sm:px-7 lg:px-8">
-      {/* NOTIFIKASI BERHASIL AKTIFKAN */}
+      {/* NOTIFIKASI BERHASIL PULIHKAN */}
       {success && (
         <div
           role="status"
@@ -274,17 +274,19 @@ export default function ArchivedProjectsClient({
                         {client?.company_name || "-"}
                       </td>
 
-                      <td className={`px-6 py-4 ${TEXT.secondary}`}>
-                        {project.deadline
-                          ? new Date(
-                              `${String(project.deadline).slice(0, 10)}T00:00:00Z`
-                            ).toLocaleDateString("id-ID", {
-                              timeZone: "UTC",
-                              day: "2-digit",
-                              month: "short",
-                              year: "numeric",
-                            })
-                          : "-"}
+                      <td className="px-6 py-4">
+                        <span className="text-xs text-[#555563]">
+                          {project.deadline
+                            ? new Date(
+                                `${String(project.deadline).slice(0, 10)}T00:00:00Z`
+                              ).toLocaleDateString("id-ID", {
+                                timeZone: "UTC",
+                                day: "2-digit",
+                                month: "short",
+                                year: "numeric",
+                              })
+                            : "Belum ditentukan"}
+                        </span>
                       </td>
 
                       <td className="px-6 py-4">
@@ -300,11 +302,11 @@ export default function ArchivedProjectsClient({
                             onClick={() => setSelectedProject(project)}
                             className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#65A30D] bg-[#f1ffcc] px-3 py-1.5 text-sm font-semibold text-[#65A30D] transition-colors hover:bg-[#e7f7b8]"
                           >
-                            Aktifkan
+                            Pulihkan
                           </button>
                         ) : (
                           <span className="block text-xs !leading-[16px] text-[#777777]">
-                            Aktifkan klien terlebih dahulu
+                            Pulihkan klien terlebih dahulu
                           </span>
                         )}
                       </td>
@@ -335,7 +337,7 @@ export default function ArchivedProjectsClient({
         )}
       </section>
 
-      {/* POPUP KONFIRMASI AKTIFKAN PROYEK */}
+      {/* POPUP KONFIRMASI PULIHKAN PROYEK */}
       {selectedProject && (
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 px-4 py-6 backdrop-blur-[2px]"
@@ -377,18 +379,18 @@ export default function ArchivedProjectsClient({
                 id="restore-project-confirmation-title"
                 className="text-lg font-semibold text-[#1f1e30]"
               >
-                Aktifkan Proyek?
+                Pulihkan Proyek?
               </h2>
 
               <p
                 id="restore-project-confirmation-description"
                 className="mx-auto mt-2 max-w-[300px] text-center text-sm leading-6 text-[#777777] [text-wrap:balance]"
               >
-                Apakah kamu yakin ingin mengaktifkan kembali proyek{" "}
+                Apakah kamu yakin ingin memulihkan proyek{" "}
                 <span className="font-semibold text-[#1f1e30]">
                   {selectedProject.project_name || "ini"}
                 </span>
-                ? Proyek akan dikembalikan ke daftar Proyek Aktif.
+                ? Proyek akan dikembalikan ke daftar proyek aktif.
               </p>
             </div>
 
@@ -413,7 +415,7 @@ export default function ArchivedProjectsClient({
                   type="submit"
                   className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[#B7FE1A] px-4 text-sm font-[600] [font-family:inherit] text-[#1f1e30] transition-colors hover:bg-[#a8ed12]"
                 >
-                  Aktifkan
+                  Pulihkan
                 </button>
               </form>
             </div>

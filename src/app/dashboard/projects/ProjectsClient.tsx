@@ -280,24 +280,36 @@ export default function ProjectsClient({
     return () => window.removeEventListener("popstate", syncSearchFromUrl);
   }, []);
 
-  // Sinkronkan cache setelah aksi yang dilakukan oleh ProjectActions
-  // atau ProjectVisibilityToggle berhasil.
+  // Sinkronkan cache setelah aksi proyek berhasil.
+  // Perubahan arsip/restore juga memengaruhi daftar file proyek.
   useEffect(() => {
-    const invalidateProjects = () => {
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+    const invalidateProjectData = () => {
+      void queryClient.invalidateQueries({
+        queryKey: ["projects"],
+      });
+
+      void queryClient.invalidateQueries({
+        queryKey: ["files"],
+      });
     };
 
-    window.addEventListener("project-action-success", invalidateProjects);
-    window.addEventListener("project-delete-success", invalidateProjects);
+    window.addEventListener(
+      "project-action-success",
+      invalidateProjectData,
+    );
+    window.addEventListener(
+      "project-delete-success",
+      invalidateProjectData,
+    );
 
     return () => {
       window.removeEventListener(
         "project-action-success",
-        invalidateProjects,
+        invalidateProjectData,
       );
       window.removeEventListener(
         "project-delete-success",
-        invalidateProjects,
+        invalidateProjectData,
       );
     };
   }, [queryClient]);
@@ -305,7 +317,8 @@ export default function ProjectsClient({
   const projects = data?.projects ?? [];
   const staffByProject = data?.staffByProject ?? {};
   const isAdmin = profile.role === "Admin";
-  // Perubahan data proyek hanya boleh dilakukan oleh Admin.
+  const canDelete = isAdmin || profile.role === "Project Manager";
+  // Perubahan data proyek selain penghapusan tetap khusus Admin.
   const canManage = isAdmin;
 
   const updateSearch = useCallback((nextSearch: string) => {
@@ -389,7 +402,7 @@ export default function ProjectsClient({
           <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#D6D3D1] scrollbar-track-transparent hover:scrollbar-thumb-[#A8A8A8]">
             <table
               className={`w-full ${
-                isAdmin ? "min-w-[1150px]" : "min-w-[1050px]"
+                canDelete ? "min-w-[1150px]" : "min-w-[1050px]"
               } table-auto border-collapse text-left`}
             >
               <thead>
@@ -402,7 +415,7 @@ export default function ProjectsClient({
                   <th className="whitespace-nowrap px-7 py-4">Tenggat Waktu</th>
                   <th className="whitespace-nowrap px-7 py-4">Visibilitas</th>
                   <th className="whitespace-nowrap px-7 py-4">Tautan Publik</th>
-                  {isAdmin && <th className="px-7 py-4 text-center">Tindakan</th>}
+                  {canDelete && <th className="px-7 py-4 text-center">Tindakan</th>}
                 </tr>
               </thead>
 
@@ -529,8 +542,14 @@ export default function ProjectsClient({
                       <td className="whitespace-nowrap px-7 py-4">
                         <ProjectVisibilityToggle
                           projectId={project.id}
+                          projectName={project.project_name || "Proyek tanpa nama"}
+                          actorName={profile.name}
                           initialVisibility={project.public_visibility}
-                          canManage={canManage}
+                          canManage={
+                            isAdmin ||
+                            (profile.role === "Project Manager" &&
+                              project.pic_id === profile.id)
+                          }
                         />
                       </td>
 
@@ -554,13 +573,13 @@ export default function ProjectsClient({
                         )}
                       </td>
 
-                      {isAdmin && (
+                      {canDelete && (
                         <td className="px-7 py-4">
                           <ProjectActions
                             projectId={project.id}
                             projectName={project.project_name || "Proyek tanpa nama"}
-                            canDelete={true}
-                            canArchive={true}
+                            canDelete={canDelete}
+                            canArchive={isAdmin}
                           />
                         </td>
                       )}

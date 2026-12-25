@@ -432,12 +432,17 @@ export default function EditProjectUpdatePage() {
         );
       }
 
+      // AMBIL NAMA PROYEK YANG DIPILIH UNTUK ACTIVITY LOG.
+      const selectedProject = projects.find(
+        (project) => String(project.id) === String(updatedData.project_id),
+      );
+
       // ACTIVITY LOG
       // KEGAGALAN LOG TIDAK MEMBATALKAN UPDATE.
       try {
         const { error: logError } = await createActivityLog({
           action: "UPDATE_PROJECT_UPDATE",
-          description: `Mengubah pembaruan proyek "${title.trim()}".`,
+          description: `Mengedit update proyek "${title.trim()}" pada proyek "${selectedProject?.project_name ?? ""}".`,
           projectId: updatedData.project_id,
           metadata: {
             update_id: updateId,

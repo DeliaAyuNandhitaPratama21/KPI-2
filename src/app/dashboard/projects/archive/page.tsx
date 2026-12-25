@@ -95,10 +95,10 @@ export default async function ArchivedProjectsPage({
 
     const supabase = await createClient();
 
-    // Ambil data proyek tanpa join ke tabel clients.
+    // Ambil data proyek sebelum dipulihkan.
     const { data: project, error: projectError } = await supabase
       .from("projects")
-      .select("id, client_id, archived_by_client")
+      .select("id, project_name, client_id, archived_by_client")
       .eq("id", projectId)
       .eq("is_archived", true)
       .maybeSingle();
@@ -206,6 +206,43 @@ export default async function ArchivedProjectsPage({
 
       throw new Error(
         "Proyek tidak berhasil dipulihkan. Status arsip mungkin sudah berubah atau izin akses tidak mencukupi.",
+      );
+    }
+
+    // Catat aktivitas pemulihan proyek.
+    // Pencatatan bersifat best-effort agar kegagalan log
+    // tidak membatalkan proses pemulihan.
+    try {
+      const projectName = project.project_name || "Tanpa Nama";
+
+      const { error: logError } = await supabase.rpc(
+        "create_activity_log",
+        {
+          p_action: "RESTORE_PROJECT",
+          p_description: `Memulihkan proyek "${projectName}" beserta seluruh data terkait.`,
+          p_project_id: project.id,
+          p_metadata: {
+            project_id: project.id,
+            project_name: projectName,
+            client_id: project.client_id,
+            old_status: "Archived",
+            new_status: "Active",
+          },
+        },
+      );
+
+      if (logError) {
+        console.error("Gagal mencatat aktivitas pemulihan proyek:", {
+          projectId,
+          message: logError.message,
+          code: logError.code,
+          details: logError.details,
+        });
+      }
+    } catch (logError) {
+      console.error(
+        "Gagal mencatat aktivitas pemulihan proyek:",
+        logError,
       );
     }
 

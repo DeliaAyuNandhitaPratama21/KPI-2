@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState, ChangeEvent } from "react";
+import { FormEvent, useEffect, useRef, useState, ChangeEvent } from "react";
 import Link from "next/link";
 import type { SelectHTMLAttributes } from "react";
 import { useRouter } from "next/navigation";
@@ -104,6 +104,7 @@ function BackLink() {
 export default function NewFilePage() {
   const router = useRouter();
   const [supabase] = useState(() => createClient());
+  const submitLockRef = useRef(false);
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -338,6 +339,8 @@ export default function NewFilePage() {
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
+    if (submitLockRef.current || loading) return;
+
     setError("");
     setSuccess("");
 
@@ -364,9 +367,13 @@ export default function NewFilePage() {
       return;
     }
 
+    // Kunci submit secara sinkron agar klik berulang tidak memulai upload kedua.
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setLoading(true);
 
     let uploadedStoragePath: string | null = null;
+    let uploadSucceeded = false;
 
     try {
       // =====================================
@@ -558,9 +565,13 @@ export default function NewFilePage() {
       // 8. ACTIVITY LOG (BEST-EFFORT)
       // =====================================
       try {
+        const selectedProject = projects.find(
+          (project) => String(project.id) === String(verifiedProjectId),
+        );
+
         const { error: logError } = await createActivityLog({
           action: "UPLOAD_FILE",
-          description: `Mengunggah file "${file.name}"`,
+          description: `Mengunggah file "${file.name}" pada proyek "${selectedProject?.project_name ?? "Proyek tanpa nama"}".`,
           projectId: verifiedProjectId,
           metadata: {
             file_id: insertedFile.id,
@@ -583,6 +594,7 @@ export default function NewFilePage() {
       // =====================================
       // 9. SUCCESS
       // =====================================
+      uploadSucceeded = true;
       setSuccess("File berhasil diunggah.");
       setFile(null);
       setTaskId("");
@@ -636,7 +648,14 @@ export default function NewFilePage() {
       }
 
       setError(errorMessage);
-      setLoading(false);
+    } finally {
+      submitLockRef.current = false;
+
+      // Saat gagal, aktifkan kembali form. Saat berhasil, biarkan tombol
+      // tetap dalam kondisi loading sampai navigasi dijalankan.
+      if (!uploadSucceeded) {
+        setLoading(false);
+      }
     }
   }
 

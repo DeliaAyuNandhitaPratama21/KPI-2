@@ -19,6 +19,7 @@ export default async function MilestonesPage({
       isStaff={profile.role === "Staff"}
       isAdmin={profile.role === "Admin"}
       currentUserId={profile.id}
+      currentUserName={profile.name || "Pengguna"}
     />
   );
 }

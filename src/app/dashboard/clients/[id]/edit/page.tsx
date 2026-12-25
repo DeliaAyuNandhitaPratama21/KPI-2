@@ -220,7 +220,7 @@ export default function EditClientPage() {
       try {
         const logResult = await createActivityLog({
           action: "UPDATE_CLIENT",
-          description: `Memperbarui data klien ${data.company_name}`,
+          description: `Mengedit data klien "${data.company_name}".`,
           metadata: {
             client_id: data.id,
             company_name: data.company_name,

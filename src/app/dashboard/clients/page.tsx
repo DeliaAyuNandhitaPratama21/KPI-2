@@ -12,12 +12,16 @@ type ClientsPageProps = {
 export default async function ClientsPage({
   searchParams,
 }: ClientsPageProps) {
-  const profile = await requireRole(["Admin"]);
+  const profile = await requireRole(["Admin", "Project Manager"]);
   const params = await searchParams;
 
   return (
     <ClientsClient
-      canDelete={profile.role === "Admin"}
+      canManage={profile.role === "Admin"}
+      canDelete={
+        profile.role === "Admin" ||
+        profile.role === "Project Manager"
+      }
       initialSearch={params.search?.trim() || ""}
       created={params.created === "1"}
       updated={params.updated === "1"}

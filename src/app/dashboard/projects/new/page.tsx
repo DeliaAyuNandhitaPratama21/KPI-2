@@ -1,10 +1,11 @@
 "use client";
 
-import { FormEvent, useEffect, useState, SelectHTMLAttributes } from "react";
+import { FormEvent, useEffect, useRef, useState, SelectHTMLAttributes } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "../../../../lib/supabase/client";
 import { useQueryClient } from "@tanstack/react-query";
+import { createActivityLog } from "../../../../lib/activity-log";
 
 type Client = {
   id: string;
@@ -113,6 +114,7 @@ export default function NewProjectPage() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const submitLockRef = useRef(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -204,8 +206,9 @@ export default function NewProjectPage() {
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    if (saving) return;
+    if (submitLockRef.current || saving) return;
 
+    submitLockRef.current = true;
     setSaving(true);
     setError("");
 
@@ -360,7 +363,7 @@ export default function NewProjectPage() {
         project_id: newProject.id,
         name: milestone.name,
         description: milestone.description,
-        status: "Pending",
+        status: "Belum Dimulai",
         sort_order: milestone.sort_order,
         // Seluruh milestone standar otomatis ditampilkan kepada klien.
         client_visible: true,
@@ -391,6 +394,27 @@ export default function NewProjectPage() {
         );
       }
 
+      // Catat aktivitas setelah proyek, anggota, dan seluruh milestone berhasil dibuat.
+      // Pencatatan INSERT proyek dilakukan dari frontend, bukan trigger database.
+      try {
+        const { error: logError } = await createActivityLog({
+          action: "CREATE_PROJECT",
+          description: `Menambahkan proyek "${projectName.trim()}".`,
+          projectId: newProject.id,
+          metadata: {
+            project_name: projectName.trim(),
+            client_id: clientId,
+            project_manager_id: finalPicId,
+          },
+        });
+
+        if (logError) {
+          console.error("Gagal mencatat aktivitas penambahan proyek:", logError);
+        }
+      } catch (logError) {
+        console.error("Gagal mencatat aktivitas penambahan proyek:", logError);
+      }
+
       // Perbarui cache hanya setelah proyek, anggota, dan milestone berhasil disimpan.
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
 
@@ -401,6 +425,8 @@ export default function NewProjectPage() {
           ? err.message
           : "Terjadi kesalahan saat menyimpan proyek.",
       );
+    } finally {
+      submitLockRef.current = false;
       setSaving(false);
     }
   }

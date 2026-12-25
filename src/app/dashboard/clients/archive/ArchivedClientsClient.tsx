@@ -126,7 +126,7 @@ export default function ArchivedClientsClient({
 
       if (fallbackTimeout) clearTimeout(fallbackTimeout);
       window.removeEventListener("scrollend", showNotification);
-      setSuccess("Klien berhasil diaktifkan.");
+      setSuccess("Klien berhasil dipulihkan.");
 
       const params = new URLSearchParams(window.location.search);
       params.delete("success");
@@ -158,7 +158,7 @@ export default function ArchivedClientsClient({
 
     if (params.get("error") !== "restore") return;
 
-    setError("Gagal mengaktifkan klien. Silakan coba lagi.");
+    setError("Gagal memulihkan klien. Silakan coba lagi.");
 
     // Hapus penanda error agar notifikasi tidak muncul kembali saat halaman dimuat ulang.
     params.delete("error");
@@ -364,7 +364,7 @@ export default function ArchivedClientsClient({
                           onClick={() => setSelectedClient(client)}
                           className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#65A30D] bg-[#f1ffcc] px-3 py-1.5 text-sm font-normal text-[#65A30D] transition-colors hover:bg-[#e7f7b8]"
                         >
-                          Aktifkan
+                          Pulihkan
                         </button>
                       </td>
                     )}
@@ -392,7 +392,7 @@ export default function ArchivedClientsClient({
         )}
       </section>
 
-      {/* POPUP KONFIRMASI AKTIFKAN KLIEN */}
+      {/* POPUP KONFIRMASI PULIHKAN KLIEN */}
       {selectedClient && (
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 px-4 py-6 backdrop-blur-[2px]"
@@ -434,14 +434,14 @@ export default function ArchivedClientsClient({
                 id="confirmation-title"
                 className="text-lg font-semibold text-[#1f1e30]"
               >
-                Aktifkan Klien?
+                Pulihkan Klien?
               </h2>
 
               <p
                 id="confirmation-description"
                 className="mx-auto mt-2 max-w-[300px] text-center text-sm leading-6 text-[#777777] [text-wrap:balance]"
               >
-                Apakah kamu yakin ingin mengaktifkan kembali klien{" "}
+                Apakah kamu yakin ingin memulihkan klien{" "}
                 <span className="font-semibold text-[#1f1e30]">
                   {selectedClient.company_name || "ini"}
                 </span>
@@ -470,7 +470,7 @@ export default function ArchivedClientsClient({
                   type="submit"
                   className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[#B7FE1A] px-4 text-sm font-[600] [font-family:inherit] text-[#1f1e30] transition-colors hover:bg-[#a8ed12]"
                 >
-                  Aktifkan
+                  Pulihkan
                 </button>
               </form>
             </div>

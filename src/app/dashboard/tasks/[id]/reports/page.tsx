@@ -40,6 +40,9 @@ type TaskReport = {
   creatorRole: string;
   image_path: string | null;
   image_url: string | null;
+  file_path: string | null;
+  file_name: string | null;
+  file_url: string | null;
   client_visible: boolean;
 };
 
@@ -59,7 +62,7 @@ export default function TaskReportsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
-  const [statusDraft, setStatusDraft] = useState("Pending");
+  const [statusDraft, setStatusDraft] = useState("Belum Dimulai");
 
   const [task, setTask] = useState<Task | null>(null);
   const [reports, setReports] = useState<TaskReport[]>([]);
@@ -84,6 +87,11 @@ export default function TaskReportsPage() {
   );
   const [existingImageUrl, setExistingImageUrl] = useState<string | null>(null);
   const [removeExistingImage, setRemoveExistingImage] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [existingFilePath, setExistingFilePath] = useState<string | null>(null);
+  const [existingFileName, setExistingFileName] = useState<string | null>(null);
+  const [existingFileUrl, setExistingFileUrl] = useState<string | null>(null);
+  const [removeExistingFile, setRemoveExistingFile] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const [errorMessage, setErrorMessage] = useState("");
@@ -119,9 +127,7 @@ export default function TaskReportsPage() {
 
   // Alur perubahan status yang dapat dilakukan Staff.
   const isAllowedStaffStatusTransition = (from: string, to: string) =>
-    (from === "Pending" && to === "In Progress") ||
-    (from === "In Progress" && to === "Ditunda") ||
-    (from === "Ditunda" && to === "In Progress");
+    from === "Belum Dimulai" && to === "Berjalan";
 
   const canManageReport = (report: TaskReport) =>
     isStaff &&
@@ -139,7 +145,9 @@ export default function TaskReportsPage() {
         return originalReport
           ? content.trim() !== originalReport.content ||
               !!selectedImage ||
-              removeExistingImage
+              removeExistingImage ||
+              !!selectedFile ||
+              removeExistingFile
           : false;
       })()
     : false;
@@ -148,20 +156,21 @@ export default function TaskReportsPage() {
     const { data, error } = await supabase
       .from("task_reports")
       .select(
-        "id, task_id, content, created_by, created_at, updated_at, image_path, client_visible",
+        "id, task_id, content, created_by, created_at, updated_at, image_path, file_path, file_name, client_visible",
       )
       .eq("task_id", taskId)
       .order("created_at", { ascending: false });
 
-    if (error) {
-      throw error;
-    }
+    if (error) throw error;
 
     const reportData = data ?? [];
     const reportIds = reportData.map((report) => report.id);
     const userIds = [...new Set(reportData.map((report) => report.created_by))];
+    const imageReports = reportData.filter((report) => Boolean(report.image_path));
+    const fileReports = reportData.filter((report) => Boolean(report.file_path));
 
-    // Data pengguna dan peninjauan tidak saling bergantung, jadi muat bersamaan.
+    // Ambil profil pembuat dan data peninjauan terlebih dahulu.
+    // Signed URL lampiran dimuat di latar belakang agar tidak menahan halaman.
     const [usersResult, reviewsResult] = await Promise.all([
       userIds.length
         ? supabase.from("users").select("id, name, role").in("id", userIds)
@@ -176,32 +185,19 @@ export default function TaskReportsPage() {
         : Promise.resolve({ data: [], error: null }),
     ]);
 
-    // Pertahankan fallback nama pengguna jika query profil gagal.
+    // Profil boleh gagal tanpa menggagalkan tampilan laporan; gunakan fallback nama.
     const users = usersResult.error ? [] : (usersResult.data ?? []);
     if (reviewsResult.error) throw reviewsResult.error;
 
     const usersById = new Map(users.map((user) => [user.id, user]));
-
-    // Pembuatan signed URL untuk gambar juga dijalankan bersamaan.
-    const imageEntries = await Promise.all(
-      reportData
-        .filter((report) => Boolean(report.image_path))
-        .map(async (report) => {
-          const { data: signedImage } = await supabase.storage
-            .from("task-report-images")
-            .createSignedUrl(report.image_path!, 300);
-
-          return [report.id, signedImage?.signedUrl ?? null] as const;
-        }),
-    );
-    const imageUrlsByReportId = new Map(imageEntries);
 
     const formattedReports: TaskReport[] = reportData.map((report) => {
       const creator = usersById.get(report.created_by);
 
       return {
         ...report,
-        image_url: imageUrlsByReportId.get(report.id) ?? null,
+        image_url: null,
+        file_url: null,
         creatorName: creator?.name || "Pengguna",
         creatorRole: creator?.role || "",
       };
@@ -209,30 +205,78 @@ export default function TaskReportsPage() {
 
     setReports(formattedReports);
 
-    if (reportIds.length) {
-      const reviewMap: Record<string, TaskReportReview> = {};
-      (reviewsResult.data ?? []).forEach((review) => {
-        reviewMap[review.report_id] = review as TaskReportReview;
-      });
-      setReviews(reviewMap);
-      setReviewDrafts(
-        Object.fromEntries(
-          reportIds.map((id) => {
-            const review = reviewMap[id];
-            return [
-              id,
-              {
-                status: review?.review_status ?? "Belum Ditinjau",
-                feedback: review?.feedback ?? "",
-              },
-            ];
-          }),
-        ),
-      );
-    } else {
-      setReviews({});
-      setReviewDrafts({});
+    const reviewMap: Record<string, TaskReportReview> = {};
+    (reviewsResult.data ?? []).forEach((review) => {
+      reviewMap[review.report_id] = review as TaskReportReview;
+    });
+    setReviews(reviewMap);
+    setReviewDrafts(
+      Object.fromEntries(
+        reportIds.map((id) => {
+          const review = reviewMap[id];
+          return [
+            id,
+            {
+              status: review?.review_status ?? "Belum Ditinjau",
+              feedback: review?.feedback ?? "",
+            },
+          ];
+        }),
+      ),
+    );
+
+    // Lampiran tidak boleh menahan loading utama. URL akan diisi setelah tersedia.
+    if (imageReports.length || fileReports.length) {
+      void Promise.all([
+        imageReports.length
+          ? supabase.storage
+              .from("task-report-images")
+              .createSignedUrls(
+                imageReports.map((report) => report.image_path!),
+                300,
+              )
+          : Promise.resolve({ data: [], error: null }),
+        fileReports.length
+          ? supabase.storage
+              .from("task-report-files")
+              .createSignedUrls(
+                fileReports.map((report) => report.file_path!),
+                300,
+              )
+          : Promise.resolve({ data: [], error: null }),
+      ])
+        .then(([imagesResult, filesResult]) => {
+          if (imagesResult.error) {
+            console.error("Gagal membuat URL gambar laporan:", imagesResult.error);
+          }
+          if (filesResult.error) {
+            console.error("Gagal membuat URL file laporan:", filesResult.error);
+          }
+
+          const imageUrlsByPath = new Map(
+            (imagesResult.data ?? []).map((item) => [item.path, item.signedUrl]),
+          );
+          const fileUrlsByPath = new Map(
+            (filesResult.data ?? []).map((item) => [item.path, item.signedUrl]),
+          );
+
+          setReports((currentReports) =>
+            currentReports.map((report) => ({
+              ...report,
+              image_url: report.image_path
+                ? imageUrlsByPath.get(report.image_path) ?? report.image_url
+                : null,
+              file_url: report.file_path
+                ? fileUrlsByPath.get(report.file_path) ?? report.file_url
+                : null,
+            })),
+          );
+        })
+        .catch((error) => {
+          console.error("Gagal memuat URL lampiran laporan:", error);
+        });
     }
+
   }, [supabase, taskId]);
 
   const loadData = useCallback(async () => {
@@ -260,11 +304,36 @@ export default function TaskReportsPage() {
 
       setCurrentUserId(user.id);
 
-      const { data: profile, error: profileError } = await supabase
-        .from("users")
-        .select("role")
-        .eq("id", user.id)
-        .single();
+      // Setelah identitas sesi didapat, profil dan tugas dapat dimuat bersamaan.
+      const [profileResult, taskResult] = await Promise.all([
+        supabase
+          .from("users")
+          .select("role")
+          .eq("id", user.id)
+          .single(),
+        supabase
+          .from("tasks")
+          .select(
+            `
+            id,
+            title,
+            description,
+            status,
+            client_visible,
+            assigned_to,
+            project_id,
+            projects (
+              project_name,
+              pic_id
+            )
+          `,
+          )
+          .eq("id", taskId)
+          .single(),
+      ]);
+
+      const { data: profile, error: profileError } = profileResult;
+      const { data: taskData, error: taskError } = taskResult;
 
       if (profileError || !profile) {
         setErrorMessage("Data pengguna tidak ditemukan.");
@@ -277,26 +346,6 @@ export default function TaskReportsPage() {
       }
 
       setRole(profile.role);
-
-      const { data: taskData, error: taskError } = await supabase
-        .from("tasks")
-        .select(
-          `
-          id,
-          title,
-          description,
-          status,
-          client_visible,
-          assigned_to,
-          project_id,
-          projects (
-            project_name,
-            pic_id
-          )
-        `,
-        )
-        .eq("id", taskId)
-        .single();
 
       if (taskError || !taskData) {
         setErrorMessage(
@@ -321,7 +370,7 @@ export default function TaskReportsPage() {
       }
 
       setTask(normalizedTask);
-      setStatusDraft(normalizedTask.status || "Pending");
+      setStatusDraft(normalizedTask.status || "Belum Dimulai");
 
       await fetchReports();
     } catch (error) {
@@ -341,7 +390,7 @@ export default function TaskReportsPage() {
     loadData();
   }, [loadData]);
 
-  async function handleStatusUpdate() {
+  async function handleStatusUpdate(nextStatus = statusDraft) {
     if (!task || savingStatus) return;
 
     if (hasApprovedReport) {
@@ -356,14 +405,14 @@ export default function TaskReportsPage() {
     // Gulir ke atas agar notifikasi hasil penyimpanan langsung terlihat.
     window.scrollTo({ top: 0, behavior: "smooth" });
 
-    // Status NULL diperlakukan sebagai Pending, sesuai tampilan.
-    const currentStatus = task.status || "Pending";
+    // Status NULL diperlakukan sebagai Belum Dimulai, sesuai tampilan.
+    const currentStatus = task.status || "Belum Dimulai";
 
-    // Staff hanya dapat mengikuti alur Pending -> In Progress -> Ditunda,
-    // lalu Ditunda -> In Progress. Status Completed ditetapkan saat laporan disetujui.
+    // Staff hanya dapat mengubah status dari Belum Dimulai menjadi Berjalan.
+    // Status Selesai ditetapkan saat laporan disetujui PM/Admin.
     if (
       isStaff &&
-      !isAllowedStaffStatusTransition(currentStatus, statusDraft)
+      !isAllowedStaffStatusTransition(currentStatus, nextStatus)
     ) {
       setErrorMessage(
         "Perubahan status tugas tidak sesuai dengan alur yang diizinkan.",
@@ -372,13 +421,13 @@ export default function TaskReportsPage() {
     }
 
     if (
-      !["Pending", "In Progress", "Ditunda", "Completed"].includes(statusDraft)
+      !["Belum Dimulai", "Berjalan", "Selesai"].includes(nextStatus)
     ) {
       setErrorMessage("Status tugas tidak valid.");
       return;
     }
 
-    if (statusDraft === (task.status || "Pending")) {
+    if (nextStatus === (task.status || "Belum Dimulai")) {
       setSuccessMessage("");
       setErrorMessage("");
       return;
@@ -392,12 +441,10 @@ export default function TaskReportsPage() {
       let updateQuery = supabase
         .from("tasks")
         .update({
-          status: statusDraft,
-          // Tugas otomatis ditampilkan kepada klien ketika mulai dikerjakan
-          // atau ketika ditunda. Status lain tidak mengubah pilihan visibilitas.
-          ...(statusDraft === "In Progress" || statusDraft === "Ditunda"
-            ? { client_visible: true }
-            : {}),
+          status: nextStatus,
+          // Tugas otomatis ditampilkan kepada klien ketika mulai dikerjakan.
+          // Status lain tidak mengubah pilihan visibilitas.
+          ...(nextStatus === "Berjalan" ? { client_visible: true } : {}),
         })
         .eq("id", task.id);
 
@@ -405,7 +452,7 @@ export default function TaskReportsPage() {
         updateQuery = updateQuery.eq("assigned_to", currentUserId);
 
         // Jika status di database masih NULL, cocokkan dengan NULL,
-        // bukan dengan "Pending" yang hanya nilai default di tampilan.
+        // bukan dengan "Belum Dimulai" yang hanya nilai default di tampilan.
         updateQuery = task.status
           ? updateQuery.eq("status", task.status)
           : updateQuery.is("status", null);
@@ -428,7 +475,7 @@ export default function TaskReportsPage() {
             }
           : current,
       );
-      setStatusDraft(updatedTask.status || "Pending");
+      setStatusDraft(updatedTask.status || "Belum Dimulai");
 
       // Activity log perubahan task dicatat oleh trigger database
       // trigger_task_activity melalui fungsi log_task_activity().
@@ -541,16 +588,16 @@ export default function TaskReportsPage() {
         );
       }
 
-      // Jika laporan disetujui, ubah status task menjadi Completed.
+      // Jika laporan disetujui, ubah status task menjadi Selesai.
       if (draft.status === "Disetujui") {
-        setTask((prev) => (prev ? { ...prev, status: "Completed" } : prev));
+        setTask((prev) => (prev ? { ...prev, status: "Selesai" } : prev));
 
         await queryClient.invalidateQueries({
           queryKey: ["tasks"],
         });
       }
 
-      setSuccessMessage("Peninjauan dan feedback berhasil disimpan.");
+      setSuccessMessage("Peninjauan berhasil disimpan.");
 
       setEditingReviewId(null);
 
@@ -649,8 +696,8 @@ export default function TaskReportsPage() {
 
     if (!canCreateReport && !editingId) return;
 
-    // Staff hanya mengirim laporan saat task sedang In Progress.
-    if (isStaff && !editingId && task?.status !== "In Progress") {
+    // Staff hanya mengirim laporan saat task sedang Berjalan.
+    if (isStaff && !editingId && task?.status !== "Berjalan") {
       setErrorMessage(
         "Tugas harus berstatus Berjalan sebelum laporan dikirim.",
       );
@@ -689,12 +736,35 @@ export default function TaskReportsPage() {
         uploadedImagePath = null;
       }
 
+      let uploadedFilePath: string | null = existingReport?.file_path ?? null;
+      let uploadedFileName: string | null = existingReport?.file_name ?? null;
+
+      if (selectedFile) {
+        const safeFileName = selectedFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        uploadedFilePath = `${currentUserId}/${taskId}/${crypto.randomUUID()}-${safeFileName}`;
+        uploadedFileName = selectedFile.name;
+
+        const { error: fileUploadError } = await supabase.storage
+          .from("task-report-files")
+          .upload(uploadedFilePath, selectedFile, {
+            upsert: false,
+            contentType: selectedFile.type || "application/octet-stream",
+          });
+
+        if (fileUploadError) throw fileUploadError;
+      } else if (removeExistingFile) {
+        uploadedFilePath = null;
+        uploadedFileName = null;
+      }
+
       if (editingId) {
         const { error } = await supabase
           .from("task_reports")
           .update({
             content: content.trim(),
             image_path: uploadedImagePath,
+            file_path: uploadedFilePath,
+            file_name: uploadedFileName,
             updated_at: new Date().toISOString(),
           })
           .eq("id", editingId);
@@ -709,20 +779,63 @@ export default function TaskReportsPage() {
           if (oldImageError)
             console.error("Gagal menghapus gambar lama:", oldImageError);
         }
+
+        if (
+          existingReport?.file_path &&
+          existingReport.file_path !== uploadedFilePath
+        ) {
+          const { error: oldFileError } = await supabase.storage
+            .from("task-report-files")
+            .remove([existingReport.file_path]);
+          if (oldFileError)
+            console.error("Gagal menghapus file lama:", oldFileError);
+        }
         setSuccessMessage("Laporan berhasil diperbarui.");
       } else {
-        const { error } = await supabase.from("task_reports").insert({
-          task_id: taskId,
-          content: content.trim(),
-          created_by: currentUserId,
-          image_path: uploadedImagePath,
-        });
-        if (error) {
+        const { data: newReport, error } = await supabase
+          .from("task_reports")
+          .insert({
+            task_id: taskId,
+            content: content.trim(),
+            created_by: currentUserId,
+            image_path: uploadedImagePath,
+            file_path: uploadedFilePath,
+            file_name: uploadedFileName,
+          })
+          .select("id")
+          .single();
+
+        if (error || !newReport) {
           if (uploadedImagePath)
             await supabase.storage
               .from("task-report-images")
               .remove([uploadedImagePath]);
-          throw error;
+          if (uploadedFilePath)
+            await supabase.storage
+              .from("task-report-files")
+              .remove([uploadedFilePath]);
+          throw error || new Error("Laporan gagal ditambahkan.");
+        }
+
+        // Catat penambahan laporan melalui frontend, bukan trigger SQL.
+        try {
+          const taskTitle = task?.title?.trim() || "Tanpa Judul";
+          const { error: logError } = await createActivityLog({
+            action: "CREATE_TASK_REPORT",
+            description: `Menambahkan laporan pada tugas "${taskTitle}".`,
+            projectId: task?.project_id,
+            metadata: {
+              task_id: taskId,
+              task_title: taskTitle,
+              report_id: newReport.id,
+            },
+          });
+
+          if (logError) {
+            console.error("Gagal mencatat aktivitas penambahan laporan:", logError);
+          }
+        } catch (logError) {
+          console.error("Gagal mencatat aktivitas penambahan laporan:", logError);
         }
 
         setSuccessMessage("Laporan berhasil ditambahkan.");
@@ -735,6 +848,11 @@ export default function TaskReportsPage() {
       setExistingImagePath(null);
       setExistingImageUrl(null);
       setRemoveExistingImage(false);
+      setSelectedFile(null);
+      setExistingFilePath(null);
+      setExistingFileName(null);
+      setExistingFileUrl(null);
+      setRemoveExistingFile(false);
 
       window.scrollTo({ top: 0, behavior: "smooth" });
       await fetchReports();
@@ -759,6 +877,11 @@ export default function TaskReportsPage() {
     setExistingImagePath(report.image_path);
     setExistingImageUrl(report.image_url);
     setRemoveExistingImage(false);
+    setSelectedFile(null);
+    setExistingFilePath(report.file_path);
+    setExistingFileName(report.file_name);
+    setExistingFileUrl(report.file_url);
+    setRemoveExistingFile(false);
     setErrorMessage("");
     setSuccessMessage("");
 
@@ -776,6 +899,11 @@ export default function TaskReportsPage() {
     setExistingImagePath(null);
     setExistingImageUrl(null);
     setRemoveExistingImage(false);
+    setSelectedFile(null);
+    setExistingFilePath(null);
+    setExistingFileName(null);
+    setExistingFileUrl(null);
+    setRemoveExistingFile(false);
     setErrorMessage("");
   }
 
@@ -873,76 +1001,75 @@ export default function TaskReportsPage() {
 
           {isStaff && (
             <div className="mt-6">
-              <label className="block text-sm font-medium text-[#1f1e30]">
-                Status Tugas
-              </label>
-
-              {canUpdateTaskStatus ? (
-                <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-center">
-                  <div className="relative w-full sm:max-w-xs">
-                    <select
-                      value={statusDraft === "Pending" ? "" : statusDraft}
-                      onChange={(event) => setStatusDraft(event.target.value)}
-                      disabled={savingStatus}
-                      className="h-[54px] w-full appearance-none rounded-xl border border-[#EEEEEE] bg-white px-4 pr-10 text-sm font-normal text-[#1f1e30] outline-none transition-colors focus:border-[#1f1e30] disabled:cursor-not-allowed disabled:bg-[#f7f7f5] disabled:opacity-60"
-                    >
-                      <option value="" disabled hidden>
-                        Pilih status
-                      </option>
-                      <option value="In Progress">Berjalan</option>
-                      <option value="Ditunda">Ditunda</option>
-                    </select>
-                    <svg
-                      className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#777777]"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="m6 9 6 6 6-6" />
-                    </svg>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleStatusUpdate}
-                    disabled={
-                      savingStatus ||
-                      statusDraft === (task.status || "Pending") ||
-                      (isStaff &&
-                        !isAllowedStaffStatusTransition(
-                          task.status || "Pending",
-                          statusDraft,
-                        ))
-                    }
-                    className="inline-flex h-[54px] w-full items-center justify-center rounded-xl bg-[#B7FE1A] px-5 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+              <div className="rounded-xl border border-[#EEEEEE] bg-white p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm font-semibold text-[#1f1e30]">
+                    Status Pengerjaan
+                  </p>
+                  <span
+                    className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium ${
+                      task.status === "Selesai"
+                        ? "bg-[#DCE8F2] text-[#1f1e30]"
+                        : task.status === "Berjalan"
+                          ? "bg-[#E8F5C8] text-[#1f1e30]"
+                          : "bg-[#F1F1EF] text-[#666666]"
+                    }`}
                   >
-                    {savingStatus ? "Menyimpan..." : "Simpan Status"}
-                  </button>
+                    {task.status || "Belum Dimulai"}
+                  </span>
                 </div>
-              ) : (
-                <>
-                  <div className="mt-2 flex min-h-[54px] w-full items-center rounded-xl border border-[#EEEEEE] bg-[#f7f7f5] px-4 py-3 text-sm text-[#1f1e30]">
-                    {task.status === "In Progress"
-                      ? "Berjalan"
-                      : task.status === "Ditunda"
-                        ? "Ditunda"
-                        : task.status === "Completed"
-                          ? "Selesai"
-                          : "Belum Dimulai"}
+
+                <div className="my-4 border-t border-[#EEEEEE]" />
+
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[#1f1e30]">
+                      Mulai mengerjakan tugas
+                    </p>
+                    <p className="mt-1 text-xs leading-5 text-[#777777]">
+                      {task.status === "Selesai"
+                        ? "Tugas telah selesai setelah laporan disetujui."
+                        : task.status === "Berjalan"
+                          ? "Tugas sedang dikerjakan. Status akan berubah menjadi Selesai setelah laporan disetujui."
+                          : "Aktifkan ketika kamu mulai mengerjakan tugas ini."}
+                    </p>
                   </div>
 
-                  {hasApprovedReport && (
-                    <p className="mt-2 text-xs text-[#777777]">
-                      Status tugas tidak dapat diubah karena laporan sudah
-                      disetujui PM/Admin.
-                    </p>
-                  )}
-                </>
-              )}
+                  <label
+                    className={`relative inline-flex shrink-0 items-center ${
+                      canUpdateTaskStatus &&
+                      !savingStatus &&
+                      (task.status || "Belum Dimulai") === "Belum Dimulai"
+                        ? "cursor-pointer"
+                        : "cursor-not-allowed"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      aria-label="Mulai mengerjakan tugas"
+                      checked={task.status === "Berjalan" || task.status === "Selesai"}
+                      onChange={(event) => {
+                        if (event.target.checked) {
+                          handleStatusUpdate("Berjalan");
+                        }
+                      }}
+                      disabled={
+                        !canUpdateTaskStatus ||
+                        savingStatus ||
+                        (task.status || "Belum Dimulai") !== "Belum Dimulai"
+                      }
+                      className="peer sr-only"
+                    />
+                    <span className="h-7 w-12 rounded-full bg-[#D1D5DB] transition-colors peer-checked:bg-[#B7FE1A] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[#65A30D] peer-disabled:opacity-100" />
+                    <span className="pointer-events-none absolute left-1 top-1 h-5 w-5 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-5" />
+                  </label>
+                </div>
+
+                {savingStatus && (
+                  <p className="mt-3 text-xs text-[#777777]">Menyimpan status...</p>
+                )}
+              </div>
             </div>
           )}
 
@@ -964,7 +1091,7 @@ export default function TaskReportsPage() {
                   id="report-content"
                   value={content}
                   onChange={(event) => setContent(event.target.value)}
-                  placeholder="Contoh: Saya sudah menyelesaikan pembuatan tampilan halaman beranda. Saat ini sedang melanjutkan bagian katalog produk..."
+                  placeholder="Jelaskan pekerjaan yang sudah diselesaikan pada tugas ini..."
                   rows={6}
                   required
                   className="min-h-[120px] w-full resize-y rounded-xl border border-[#EEEEEE] bg-white px-4 py-3 text-sm leading-6 text-[#1f1e30] outline-none transition-colors placeholder:text-[#999999] focus:border-[#1f1e30]"
@@ -1035,6 +1162,93 @@ export default function TaskReportsPage() {
                   )}
                 </div>
 
+                <div className="mt-4 rounded-xl border border-[#EEEEEE] p-4">
+                  <label
+                    htmlFor="report-file"
+                    className="block text-sm font-medium text-[#1f1e30]"
+                  >
+                    File Pendukung (opsional)
+                  </label>
+                  <p className="mt-1 text-xs leading-5 text-[#777777]">
+                    PDF, DOC, DOCX, XLS, XLSX, PPT, PPTX, ZIP, atau file lainnya. Maksimal 10 MB.
+                  </p>
+                  <input
+                    id="report-file"
+                    type="file"
+                    disabled={saving}
+                    accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.txt,.csv"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0] ?? null;
+                      if (file && file.size > 10 * 1024 * 1024) {
+                        setErrorMessage("Ukuran file maksimal 10 MB.");
+                        event.target.value = "";
+                        return;
+                      }
+                      setErrorMessage("");
+                      setSelectedFile(file);
+                      setRemoveExistingFile(false);
+                    }}
+                    className="hidden"
+                  />
+                  <label
+                    htmlFor="report-file"
+                    className="mt-3 inline-flex h-9 cursor-pointer items-center justify-center rounded-lg bg-[#B7FE1A] px-3 text-xs font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12]"
+                  >
+                    Pilih File
+                  </label>
+
+                  {selectedFile && (
+                    <div className="mt-3 flex flex-col items-start gap-2 text-sm text-[#555563]">
+                      <span className="break-all">{selectedFile.name}</span>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => {
+                          setSelectedFile(null);
+                          const input = document.getElementById("report-file") as HTMLInputElement | null;
+                          if (input) input.value = "";
+                        }}
+                        className="text-sm font-medium text-red-600"
+                      >
+                        Hapus pilihan
+                      </button>
+                    </div>
+                  )}
+
+                  {!selectedFile && existingFileName && !removeExistingFile && (
+                    <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+                      <a
+                        href={existingFileUrl || undefined}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="break-all font-medium text-[#65A30D] underline"
+                      >
+                        {existingFileName}
+                      </a>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => setRemoveExistingFile(true)}
+                        className="text-xs font-medium text-red-600"
+                      >
+                        Hapus file
+                      </button>
+                    </div>
+                  )}
+
+                  {existingFilePath && removeExistingFile && (
+                    <p className="mt-2 text-xs text-[#777777]">
+                      File lama akan dihapus saat perubahan laporan disimpan.
+                    </p>
+                  )}
+                </div>
+
+                {isStaff && !editingId && task.status !== "Berjalan" && (
+                  <p className="mt-4 text-xs leading-5 text-[#777777]">
+                    Ubah status tugas menjadi Berjalan terlebih dahulu untuk mengirim laporan.
+                  </p>
+                )}
+
                 <div className="mt-5 flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-end">
                   {!editingId && (
                     <button
@@ -1063,6 +1277,7 @@ export default function TaskReportsPage() {
                     disabled={
                       saving ||
                       !content.trim() ||
+                      (!editingId && isStaff && task.status !== "Berjalan") ||
                       (editingId !== null && !hasEditChanges)
                     }
                     className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#B7FE1A] px-5 text-sm font-medium text-[#1f1e30] transition-colors hover:bg-[#a8ed12] disabled:cursor-not-allowed disabled:opacity-50 sm:w-[130px]"
@@ -1126,6 +1341,41 @@ export default function TaskReportsPage() {
                           alt="Gambar pendukung laporan tugas"
                           className="block max-h-24 max-w-[160px] rounded-lg border border-[#EEEEEE] object-contain"
                         />
+                      </a>
+                    </div>
+                  )}
+
+                  {report.file_url && report.file_name && (
+                    <div className="mt-3">
+                      <a
+                        href={report.file_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Buka file ${report.file_name}`}
+                        className="flex w-full items-center gap-3 rounded-xl border border-[#EEEEEE] bg-white px-3 py-3"
+                      >
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#f1ffcc] text-[#1f1e30]">
+                          <span
+                            className="material-symbols-outlined text-[22px]"
+                            aria-hidden="true"
+                          >
+                            description
+                          </span>
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block break-all text-sm font-medium leading-5 text-[#333333]">
+                            {report.file_name}
+                          </span>
+                          <span className="mt-1 block text-xs text-[#888888]">
+                            Klik untuk melihat atau mengunduh file
+                          </span>
+                        </span>
+                        <span
+                          className="material-symbols-outlined mr-2 shrink-0 text-[20px] text-[#1f1e30]"
+                          aria-hidden="true"
+                        >
+                          download
+                        </span>
                       </a>
                     </div>
                   )}
@@ -1231,7 +1481,7 @@ export default function TaskReportsPage() {
                                 }))
                               }
                               rows={3}
-                              placeholder="Tulis feedback atau arahan perbaikan..."
+                              placeholder="Isi catatan peninjauan atau arahan perbaikan..."
                               className="w-full resize-y rounded-xl border border-[#EEEEEE] bg-white px-4 py-3 text-sm leading-6 text-[#1f1e30] outline-none transition-colors placeholder:text-[#999999] focus:border-[#1f1e30]"
                             />
                           </div>
